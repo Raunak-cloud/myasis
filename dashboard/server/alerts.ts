@@ -9,6 +9,7 @@ import { readEnv } from './runner.js';
 import { readSiteState } from './seek-state.js';
 import { accountSetupChecks } from './setup.js';
 import { accountUnavailable } from './account-lifecycle.js';
+import { PAID_PLANS, PASS_PLAN_KEYS, PLAN_LIMITS, type PassPlanKey } from '../src/pricing.js';
 
 /**
  * Emails about the things that stop an account working.
@@ -26,8 +27,8 @@ import { accountUnavailable } from './account-lifecycle.js';
  *
  *  - an alert is sent once when its condition becomes true, never again while
  *    it stays true — a row in `account_alerts` is the memory of that;
- *  - when the condition stops being true the row is removed, so the next time
- *    is a new event and is told again;
+ *  - when an ongoing condition stops being true its row is removed. Pass
+ *    expiry is a dated event, so its row is retained to prevent duplicates;
  *  - the row is claimed before the email goes out and its claim released if
  *    the send fails, the same way the evening summary guards against the
  *    once-a-minute tick sending twice.
@@ -44,6 +45,7 @@ export interface Facts {
   recentRuns: Array<{ failed: boolean; stopped: boolean }>;
   missingSetup: string[];
   hasAutoRuns: boolean;
+  expiredPass: { planKey: PassPlanKey; expiresAt: Date } | null;
 }
 
 interface Message {
@@ -64,6 +66,7 @@ interface AlertKind {
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const PASS_EXPIRY_PREFIX = 'pass-expired:';
 
 /** "Super low": a tenth of what the account was given, and never so early that it is just noise. */
 function lowThreshold(facts: Facts): number {
@@ -151,7 +154,33 @@ const ALERTS: AlertKind[] = [
 export function alertsFor(facts: Facts): Array<{ key: string; holdMinutes: number; message: Message }> {
   const active = ALERTS.filter((alert) => alert.applies(facts));
   const silenced = new Set(active.flatMap((alert) => alert.silences ?? []));
-  return active.filter((alert) => !silenced.has(alert.key)).map((alert) => ({ key: alert.key, holdMinutes: alert.holdMinutes, message: alert.message(facts) }));
+  const expired = facts.billing.paid.hasActivePass ? null : facts.expiredPass;
+  if (expired) {
+    silenced.add('applications-low');
+    silenced.add('applications-out');
+  }
+  const alerts = active.filter((alert) => !silenced.has(alert.key)).map((alert) => ({ key: alert.key, holdMinutes: alert.holdMinutes, message: alert.message(facts) }));
+  if (expired) {
+    const plan = PAID_PLANS[expired.planKey];
+    const runs = PLAN_LIMITS[expired.planKey].autoRunsPerDay;
+    const remaining = facts.billing.totalRemaining;
+    alerts.unshift({
+      key: PASS_EXPIRY_PREFIX + expired.expiresAt.toISOString(),
+      holdMinutes: 0,
+      message: {
+        subject: `Your Owtomate ${plan.name} pass has ended`,
+        paragraphs: [
+          `Your ${plan.name} pass has ended. Your résumé, job preferences and application history are ready for you when you return.`,
+          remaining > 0
+            ? `You still have ${plural(remaining, 'application credit')} available.`
+            : 'You have no application credits available.',
+          `Still looking for your next role? Renew ${plan.name} for another ${plan.durationDays} days, with up to ${plural(runs, 'scheduled run')} a day to find and apply to jobs that match your preferences. Each pass is a one-time purchase.`,
+        ],
+        action: { label: 'Renew your pass', tab: 'pricing' },
+      },
+    });
+  }
+  return alerts;
 }
 
 // ---------------------------------------------------------------- facts
@@ -175,6 +204,15 @@ async function gatherFacts(userId: string, email: string): Promise<Facts> {
     ),
     accountSetupChecks(userId),
   ]);
+  const expiredPass = billing.paid.hasActivePass ? null : await one<{ planKey: PassPlanKey; expiresAt: Date }>(
+    `SELECT p.plan_key AS "planKey", g.expires_at AS "expiresAt"
+       FROM application_credit_grants g
+       JOIN billing_purchases p ON p.id = g.purchase_id AND p.user_id = g.user_id
+      WHERE g.user_id = $1 AND p.plan_key = ANY($2::text[])
+        AND g.expires_at > now() - interval '24 hours' AND g.expires_at <= now()
+      ORDER BY g.expires_at DESC, array_position($2::text[], p.plan_key) DESC LIMIT 1`,
+    [userId, [...PASS_PLAN_KEYS]],
+  );
 
   // Indeed only matters to an account whose plan applies there.
   const boards = entitlements.indeedApplications ? ['seek', 'indeed'] : ['seek'];
@@ -189,6 +227,7 @@ async function gatherFacts(userId: string, email: string): Promise<Facts> {
     recentRuns: runs.map((run) => ({ failed: (run.exit_code ?? 0) !== 0 && !run.applied, stopped: Boolean(run.stopped) })),
     missingSetup: Object.values(setup).filter((check) => check.required && !check.done).map((check) => check.label),
     hasAutoRuns: entitlements.autoRunsPerDay > 0 && !entitlements.autoApplyPaused,
+    expiredPass,
   };
 }
 
@@ -303,8 +342,9 @@ export async function sendAccountAlerts(now: Date = new Date(), force = false): 
 
     const active = alertsFor(facts);
 
-    // What is no longer true is forgotten, so that the next time it happens is news again.
-    await query('DELETE FROM account_alerts WHERE user_id = $1 AND NOT (kind = ANY($2::text[]))', [user.id, active.map((alert) => alert.key)]);
+    // Reset ongoing conditions, and retain the send record for each pass expiry.
+    await query('DELETE FROM account_alerts WHERE user_id = $1 AND NOT (kind = ANY($2::text[])) AND kind NOT LIKE $3',
+      [user.id, active.map((alert) => alert.key), PASS_EXPIRY_PREFIX + '%']);
     if (!(await alertsEnabled(user.id))) continue;
 
     for (const alert of active) {
@@ -322,10 +362,11 @@ export async function sendAccountAlerts(now: Date = new Date(), force = false): 
       const offUrl = `${base}/api/email-alerts/off?u=${user.id}&t=${alertsOffToken(user.id)}`;
       const { subject, text, html } = renderAlert(alert.message, user.name, config.dashboardUrl, offUrl);
       try {
+        const expiryNotice = alert.key.startsWith(PASS_EXPIRY_PREFIX);
         const result = await resend.emails.send({
           from: config.from, to: user.email, subject, text, html,
           headers: { 'List-Unsubscribe': `<${offUrl}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
-        });
+        }, expiryNotice ? { idempotencyKey: `account-alert/${user.id}/${alert.key}` } : undefined);
         if (result.error) throw new Error(result.error.message);
         sent.push({ email: user.email, alert: alert.key });
       } catch (error) {

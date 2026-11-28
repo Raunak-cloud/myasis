@@ -20,7 +20,7 @@ const billing = (totalRemaining: number, pass: boolean): Facts['billing'] => ({
   },
   totalRemaining,
 });
-const healthy: Facts = { billing: billing(120, true), granted: 205, signedOutBoards: [], recentRuns: [], missingSetup: [], hasAutoRuns: true };
+const healthy: Facts = { billing: billing(120, true), granted: 205, signedOutBoards: [], recentRuns: [], missingSetup: [], hasAutoRuns: true, expiredPass: null };
 const keys = (facts: Facts) => alertsFor(facts).map((alert) => alert.key);
 
 check('a healthy account gets no email', keys(healthy).length === 0);
@@ -29,6 +29,15 @@ check('a pass at a tenth left is low', keys({ ...healthy, billing: billing(20, t
 check('the low email says how many are left', alertsFor({ ...healthy, billing: billing(20, true) })[0].message.subject.startsWith('20 applications left'));
 check('a free account is told at its last application, not before', keys({ ...healthy, billing: billing(2, false), granted: 5 }).length === 0 && keys({ ...healthy, billing: billing(1, false), granted: 5 }).join() === 'applications-low');
 check('an account at zero is told it is out, and not also that it is low', keys({ ...healthy, billing: billing(0, false), granted: 5 }).join() === 'applications-out');
+
+const expiredPass = { planKey: 'intensive-pass' as const, expiresAt: new Date('2026-11-29T00:41:44.238Z') };
+const expiry = alertsFor({ ...healthy, billing: billing(4, false), expiredPass })[0];
+const expiryEmail = renderAlert(expiry.message, 'Taylor Lee', 'https://owtomate.com/', 'https://owtomate.com/off');
+check('a pass expiry alerts immediately even with free credits available', expiry.holdMinutes === 0 && expiryEmail.text.includes('4 application credits available'));
+check('the expiry email names the plan and links to renewal', expiryEmail.subject.includes('Get Owtomated') && expiryEmail.text.includes('up to 3 scheduled runs a day') && expiryEmail.text.includes('Renew your pass: https://owtomate.com/?tab=pricing'));
+check('a customer with an active pass gets no expiry email', keys({ ...healthy, expiredPass }).length === 0);
+check('an expired pass sends one related alert when credits are exhausted', keys({ ...healthy, billing: billing(0, false), expiredPass }).join() === expiry.key);
+check('a new expiry date has its own email key', keys({ ...healthy, billing: billing(4, false), expiredPass: { ...expiredPass, expiresAt: new Date('2026-12-29T00:41:44.238Z') } })[0] !== expiry.key);
 
 check('a signed-out board is an alert, and waits before it is sent', alertsFor({ ...healthy, signedOutBoards: ['Indeed'] })[0].key === 'board-signed-out' && alertsFor({ ...healthy, signedOutBoards: ['Indeed'] })[0].holdMinutes >= 30);
 check('it names the board', alertsFor({ ...healthy, signedOutBoards: ['SEEK', 'Indeed'] })[0].message.subject.startsWith('SEEK and Indeed signed you out'));
