@@ -16,8 +16,8 @@ import { activeBillingPass, managedCheckout, type CheckoutOptions } from './bill
 import { billingOffers } from './billing-policy.js';
 import { fulfillPayment } from './billing-fulfillment.js';
 import type { BillingOffers } from '../src/billing-offers.js';
-import {freeTrialOffer} from './free-trial.js';
-import {SEEK_CONNECTION_APPLICATIONS,type FreeTrialOffer} from '../src/free-trial.js';
+import {freeApplicationAllowance,freeTrialOffer,hasExpiredApplicationPass} from './free-trial.js';
+import type {FreeTrialOffer} from '../src/free-trial.js';
 export { BillingPolicyError } from './billing-policy.js';
 
 /** Large but finite so JSON/arithmetic (e.g. Math.min with a run cap) stays well-behaved — Infinity serialises to null. */
@@ -191,8 +191,9 @@ export async function billingStatus(userId: string, email?: string | null): Prom
     [userId],
   );
   const freeUsed = Number(usage?.used ?? 0);
-  const trial=await freeTrialOffer(userId);
-  const freeAllowance=FREE_APPLICATIONS+(trial?.seekBonusAwarded?SEEK_CONNECTION_APPLICATIONS:0);
+  const expiredPass = await hasExpiredApplicationPass(userId);
+  const trial = expiredPass ? undefined : await freeTrialOffer(userId);
+  const freeAllowance = freeApplicationAllowance(Boolean(trial?.seekBonusAwarded), expiredPass);
   const freeRemaining = Math.max(0, freeAllowance - freeUsed);
   const paidRemaining = paid?.intensive_pass ? ADMIN_UNLIMITED : Number(paid?.remaining ?? 0);
   const hasActivePass = Boolean(paid?.essential_pass || paid?.job_search_pass || paid?.intensive_pass);
@@ -275,7 +276,7 @@ async function recordCheckoutState(session: Stripe.Checkout.Session, state: 'pro
   [session.id, intentId, state, session.metadata?.userId, session.metadata?.planKey, session.livemode ? 'live' : 'test']);
 }
 
-/** Uses free capacity first for board applications; employer sites require both paid and employer-site credits. */
+/** Applies the account's current free or paid credit rules. */
 export async function consumeSuccessfulApplication(userId: string, external = false): Promise<void> {
   const client = await getPool().connect();
   try {

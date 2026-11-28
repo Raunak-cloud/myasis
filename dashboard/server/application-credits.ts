@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg';
-import {freeApplicationAllowance} from './free-trial.js';
+import {freeApplicationAllowance,hasExpiredApplicationPass} from './free-trial.js';
 
 /** Caller owns the transaction. The account lock serializes every credit deduction. */
 export async function consumeApplicationCredit(client: PoolClient, userId: string, external = false): Promise<void> {
@@ -14,15 +14,18 @@ export async function consumeApplicationCredit(client: PoolClient, userId: strin
       WHERE g.user_id = $1 AND (g.expires_at IS NULL OR g.expires_at > now())`, [userId]);
   if (plans.rows[0]?.active) return;
 
-  const trial=await client.query<{seek_connected_at:Date|null}>('SELECT seek_connected_at FROM new_user_trials WHERE user_id=$1',[userId]);
-  const usage = await client.query<{ used: string }>(
-    `SELECT COALESCE(sum(successful_applications), 0)::text AS used FROM monthly_application_usage WHERE user_id = $1`,[userId]);
-  const canUseFree = !external || (trial.rows.length > 0 && !plans.rows[0]?.paid_employer);
-  if (canUseFree && Number(usage.rows[0]?.used ?? 0)<freeApplicationAllowance(trial.rows[0])) {
-    await client.query(`INSERT INTO monthly_application_usage (user_id, month_start, successful_applications)
-      VALUES ($1, date_trunc('month', now())::date, 1) ON CONFLICT (user_id, month_start) DO UPDATE SET
-      successful_applications = monthly_application_usage.successful_applications + 1`,[userId]);
-    return;
+  if (!(external && plans.rows[0]?.paid_employer) && !(await hasExpiredApplicationPass(userId, client))) {
+    const trial = await client.query<{ seek_connected_at: Date | null }>('SELECT seek_connected_at FROM new_user_trials WHERE user_id=$1', [userId]);
+    if (!external || trial.rows.length > 0) {
+      const usage = await client.query<{ used: string }>(
+        `SELECT COALESCE(sum(successful_applications), 0)::text AS used FROM monthly_application_usage WHERE user_id=$1`, [userId]);
+      if (Number(usage.rows[0]?.used ?? 0) < freeApplicationAllowance(Boolean(trial.rows[0]?.seek_connected_at), false)) {
+        await client.query(`INSERT INTO monthly_application_usage (user_id, month_start, successful_applications)
+          VALUES ($1, date_trunc('month', now())::date, 1) ON CONFLICT (user_id, month_start) DO UPDATE SET
+          successful_applications = monthly_application_usage.successful_applications + 1`, [userId]);
+        return;
+      }
+    }
   }
 
   let employerGrantId: string | null = null;

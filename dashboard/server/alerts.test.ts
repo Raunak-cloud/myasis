@@ -37,6 +37,9 @@ check('a pass expiry alerts immediately even with free credits available', expir
 check('the expiry email names the plan and links to renewal', expiryEmail.subject.includes('Get Owtomated') && expiryEmail.text.includes('up to 3 scheduled runs a day') && expiryEmail.text.includes('Renew your pass: https://owtomate.com/?tab=pricing'));
 check('a customer with an active pass gets no expiry email', keys({ ...healthy, expiredPass }).length === 0);
 check('an expired pass sends one related alert when credits are exhausted', keys({ ...healthy, billing: billing(0, false), expiredPass }).join() === expiry.key);
+const afterExpiry = { ...billing(0, false), free: { allowance: 0, used: 1, remaining: 0 } };
+check('expired welcome credits are covered by the expiry notice only', keys({ ...healthy, billing: afterExpiry }).length === 0
+  && keys({ ...healthy, billing: afterExpiry, expiredPass }).join() === expiry.key);
 check('a new expiry date has its own email key', keys({ ...healthy, billing: billing(4, false), expiredPass: { ...expiredPass, expiresAt: new Date('2026-12-29T00:41:44.238Z') } })[0] !== expiry.key);
 
 check('a signed-out board is an alert, and waits before it is sent', alertsFor({ ...healthy, signedOutBoards: ['Indeed'] })[0].key === 'board-signed-out' && alertsFor({ ...healthy, signedOutBoards: ['Indeed'] })[0].holdMinutes >= 30);

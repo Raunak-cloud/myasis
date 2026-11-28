@@ -78,7 +78,9 @@ const ALERTS: AlertKind[] = [
     key: 'applications-out',
     holdMinutes: 0,
     silences: ['applications-low'],
-    applies: (facts) => facts.billing.totalRemaining < 1,
+    // The expiry notice already explains the loss of a past pass and welcome credits.
+    applies: (facts) => facts.billing.totalRemaining < 1
+      && (facts.billing.paid.hasActivePass || facts.billing.free.allowance > 0),
     message: () => ({
       subject: 'You are out of applications, so Owtomate has stopped applying',
       paragraphs: [

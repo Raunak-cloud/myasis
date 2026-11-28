@@ -1,6 +1,7 @@
-import {one,query} from './db/index.js';
+import type { PoolClient } from 'pg';
+import {getPool,one,query} from './db/index.js';
 import {readSiteState,type SeekState} from './seek-state.js';
-import {FREE_APPLICATIONS} from '../src/pricing.js';
+import {FREE_APPLICATIONS,PASS_PLAN_KEYS} from '../src/pricing.js';
 import {SEEK_CONNECTION_APPLICATIONS,type FreeTrialOffer} from '../src/free-trial.js';
 
 export function verifiedSeekConnection(state:SeekState|null):boolean {
@@ -23,6 +24,17 @@ export async function freeTrialOffer(userId:string):Promise<FreeTrialOffer|undef
   return {employerSites:true,seekBonusApplications:SEEK_CONNECTION_APPLICATIONS,seekBonusAwarded:Boolean(trial.seek_connected_at)};
 }
 
-export function freeApplicationAllowance(trial:{seek_connected_at:unknown}|null|undefined):number {
-  return FREE_APPLICATIONS+(trial?.seek_connected_at?SEEK_CONNECTION_APPLICATIONS:0);
+/** Once a paid pass has ended, unused welcome credits cannot be used again. */
+export async function hasExpiredApplicationPass(userId: string, db: Pick<PoolClient, 'query'> = getPool()): Promise<boolean> {
+  const { rows } = await db.query<{ expired: boolean }>(`
+    SELECT EXISTS (
+      SELECT 1 FROM application_credit_grants g
+      JOIN billing_purchases p ON p.id=g.purchase_id AND p.user_id=g.user_id
+      WHERE g.user_id=$1 AND p.plan_key=ANY($2::text[]) AND g.expires_at<=now()
+    ) AS expired`, [userId, [...PASS_PLAN_KEYS]]);
+  return rows[0].expired;
+}
+
+export function freeApplicationAllowance(seekBonusAwarded: boolean, hasExpiredPass: boolean): number {
+  return hasExpiredPass ? 0 : FREE_APPLICATIONS + (seekBonusAwarded ? SEEK_CONNECTION_APPLICATIONS : 0);
 }

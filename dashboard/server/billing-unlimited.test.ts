@@ -128,9 +128,24 @@ test('real DB: unlimited includes preparation and employer forms, preserves fini
     assert.equal((await pool.query('SELECT count(*)::int AS n FROM monthly_application_usage WHERE user_id=1')).rows[0].n, 0);
     await assert.rejects(createCheckout({ id: '1', email: 'unlimited@fixture.invalid' } as Parameters<typeof createCheckout>[0], 'application-top-up'), /no longer available/);
     await pool.query("UPDATE application_credit_grants SET expires_at=now()-interval '1 second' WHERE user_id=1");
-    assert.equal((await billingStatus('1')).paid.unlimitedApplications, false);
+    await pool.query('INSERT INTO new_user_trials(user_id,seek_connected_at) VALUES(1,now())');
+    const expired = await billingStatus('1');
+    assert.equal(expired.paid.unlimitedApplications, false);
+    assert.deepEqual(expired.free, { allowance: 0, used: 0, remaining: 0 }, 'expiry removes base and SEEK bonus credits and the welcome offer');
+    assert.equal(expired.totalRemaining, 0);
+    for (const external of [false, true]) {
+      await client.query('BEGIN');
+      await assert.rejects(consumeApplicationCredit(client, '1', external), /allowance remains/);
+      await client.query('ROLLBACK');
+    }
+    const renewed = (await pool.query(`INSERT INTO billing_purchases(user_id,stripe_checkout_session_id,plan_key,applications_granted,amount_paid)
+      VALUES(1,'fixture-renewed','essential-pass',50,1900) RETURNING id`)).rows[0].id;
+    await pool.query(`INSERT INTO application_credit_grants(user_id,purchase_id,credits_total,expires_at)
+      VALUES(1,$1,50,now()+interval '30 days')`, [renewed]);
+    assert.equal((await billingStatus('1')).totalRemaining, 50, 'a renewal restores the new pass credits');
     await client.query('BEGIN'); await consumeApplicationCredit(client, '1'); await client.query('COMMIT');
-    assert.equal((await pool.query('SELECT successful_applications FROM monthly_application_usage WHERE user_id=1')).rows[0].successful_applications, 1, 'expiry falls back to the finite allowance');
+    assert.equal((await billingStatus('1')).totalRemaining, 49, 'renewal does not restore leftover free credits');
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM monthly_application_usage WHERE user_id=1')).rows[0].n, 0);
     // Another account never inherits unlimited access.
     await client.query('BEGIN'); await consumeApplicationCredit(client, '2'); await client.query('COMMIT');
     assert.equal((await pool.query('SELECT successful_applications FROM monthly_application_usage WHERE user_id=2')).rows[0].successful_applications, 1);

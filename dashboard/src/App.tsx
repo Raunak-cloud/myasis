@@ -425,7 +425,9 @@ export default function App() {
                           ? billing.paid.expiresAt
                             ? `${billing.paid.unlimitedApplications ? 'Unlimited applications' : billing.paid.remaining} on your pass · until ${shortDate(billing.paid.expiresAt)}`
                             : `${billing.paid.unlimitedApplications ? 'Unlimited applications' : billing.paid.remaining} on your grandfathered pass`
-                          : `${billing.free.remaining} of ${billing.free.allowance} free applications`}
+                          : billing.free.allowance > 0
+                            ? `${billing.free.remaining} of ${billing.free.allowance} free applications`
+                            : 'Choose a pass to keep applying'}
                     </span>
                   </span>
                   {entitlements.tier !== 'admin' && (
