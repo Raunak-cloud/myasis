@@ -37,6 +37,7 @@ test('live Auto email uses existing receipt/credit ledger without confirmation o
     if (statement.startsWith("UPDATE application_reviews SET status='approved'")) { const row=[...reviews.values()].find(r=>r.id===params[1]); if(row)row.status='approved'; return {rows:[]}; }
     if (statement.startsWith('SELECT status,payload,credit_consumed FROM application_reviews')) return {rows:params[0]===owner?[...reviews.values()].filter(r=>r.id===params[1]):[]};
     if (statement.includes("p.plan_key = 'intensive-pass'")) return {rows:[{active:false}]};
+    if (statement.includes('AS expired')) return {rows:[{expired:false}]};
     if (statement.includes('FROM employer_site_credit_grants')) return {rows:[{id:'external'}]};
     if (statement.includes('FROM monthly_application_usage')) return {rows:[{used:'5'}]};
     if (statement.includes('FROM application_credit_grants') && statement.includes('FOR UPDATE')) return {rows:[{id:'paid'}]};
