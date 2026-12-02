@@ -10,6 +10,7 @@ import type { RunCost } from '../src/run-cost.js';
 import type { AdminRunProgress } from '../src/admin-run-progress.js';
 import { readRunDiagnostics, readRunAttempt } from './run-diagnostics.js';
 import { previewAccountAlerts } from './alerts.js';
+import { renewalOfferPreviewFor } from './renewal-offer-preview.js';
 import { previewOperatorAlerts } from './operator-alerts.js';
 import { homeRoutePort, proxySummary, routeStatus, setHomeRoutePort, setProxy, type RouteStatus } from './route.js';
 import { pooledProxyFor, poolEnabled, poolReport, reconcilePool, syncPool } from './proxy-pool.js';
@@ -358,7 +359,7 @@ async function adminUserDetail(id: string) {
   return {
     ...row,
     preferences,
-    ...(user.id === '183' ? { renewalOfferPreview: { priceCents: 8399, minimumSubmissions: 300 } } : {}),
+    renewalOfferPreview: renewalOfferPreviewFor(user.id),
     passes: passes.map((pass) => ({
       id: pass.id,
       plan: PAID_PLANS[pass.plan_key as keyof typeof PAID_PLANS]?.name ?? pass.plan_key,

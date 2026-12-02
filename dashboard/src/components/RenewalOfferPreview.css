@@ -1,5 +1,5 @@
 .renewal-preview {
-  width: min(520px, calc(100vw - 24px));
+  width: min(510px, calc(100vw - 24px));
   max-width: none;
   max-height: calc(100dvh - 24px);
   box-sizing: border-box;
@@ -18,7 +18,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 20px;
+  padding: 10px 16px;
   border-bottom: 1px solid var(--border);
   background: var(--surface-2);
   color: var(--text-dim);
@@ -26,29 +26,59 @@
 }
 .renewal-preview-header form { flex: none; }
 .renewal-offer {
-  display: grid;
-  gap: 18px;
-  padding: clamp(18px, 5vw, 28px);
+  padding: 12px 12px 0;
 }
-.renewal-offer-intro { display: flex; align-items: center; gap: 10px; }
-.renewal-offer-intro svg { flex: none; }
-.renewal-offer-intro p, .renewal-offer-intro h2,
-.renewal-offer-terms h3, .renewal-offer-terms p, .renewal-offer-note { margin: 0; }
-.renewal-offer-intro p { color: var(--text-dim); font-size: 13px; }
-.renewal-offer-intro h2 { font-size: 26px; line-height: 1.25; letter-spacing: -.025em; }
-.renewal-offer-price { display: grid; gap: 4px; }
-.renewal-offer-price strong { font-size: clamp(36px, 9vw, 48px); line-height: 1; letter-spacing: -.045em; }
-.renewal-offer-price span { color: var(--text-dim); font-size: 14px; }
-.renewal-offer-terms {
+.renewal-offer-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: clamp(18px, 5vw, 27px);
+  border-radius: 13px;
+  color: #fff;
+  background: radial-gradient(ellipse at 98% 20%, #387dc6, transparent 62%),
+    linear-gradient(132deg, #111e45, #153e8c 74%, #1a54ae);
+}
+.renewal-offer-art {
+  position: absolute;
+  z-index: -1;
   display: grid;
-  gap: 6px;
-  padding: 14px 16px;
+  place-items: center;
+  width: clamp(90px, 22vw, 120px);
+  aspect-ratio: 1;
+  inset: 12px -7px auto auto;
+  transform: rotate(12deg);
+  border-radius: 36%;
+  border: 1px solid rgb(230 245 255 / 40%);
+  background: linear-gradient(140deg, #d7f4ff, #8cc9ff);
+  box-shadow: 0 0 0 11px rgb(108 189 250 / 15%), 0 0 0 22px rgb(108 189 250 / 7%), 0 12px 36px rgb(3 21 71 / 34%);
+}
+.renewal-offer-hero h2, .renewal-offer-kicker, .renewal-offer-payment,
+.renewal-offer-terms h3, .renewal-offer-terms p, .renewal-offer-note { margin: 0; }
+.renewal-offer-kicker { color: #ddf1ff; font-size: 13px; font-weight: 650; }
+.renewal-offer-hero h2 { max-width: calc(100% - 80px); margin-top: 3px; font-size: clamp(25px, 6.5vw, 34px); line-height: 1.08; letter-spacing: -.035em; }
+.renewal-offer-price { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 12px; margin: 22px 0 5px; }
+.renewal-offer-price strong { font-size: clamp(40px, 11vw, 57px); line-height: 1; letter-spacing: -.05em; }
+.renewal-offer-price span { padding: 5px 11px; color: #0b352e; background: #a4f2d5; border-radius: 99px; font-size: 13px; font-weight: 750; }
+.renewal-offer-payment { color: #ddf1ff; font-size: 13px; }
+.renewal-offer-body { display: grid; gap: 11px; padding: 12px 4px 11px; }
+.renewal-offer-terms {
+  padding: 11px 16px 13px;
   border: 1px solid var(--border);
-  border-left: 3px solid var(--ok);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--ok-soft);
 }
-.renewal-offer-terms h3 { font-size: 16px; line-height: 1.35; }
-.renewal-offer-terms p { color: var(--text-dim); font-size: 14px; line-height: 1.5; }
-.renewal-offer .renewal-offer-cta:disabled { width: 100%; min-height: 44px; opacity: 1; cursor: default; font-weight: 650; }
-.renewal-offer-note { margin-top: -9px; text-align: center; color: var(--text-dim); font-size: 12px; }
+.renewal-offer-terms h3 { font-size: 16px; line-height: 1.2; }
+.renewal-offer-terms strong { color: var(--ok); font-size: 34px; letter-spacing: -.035em; }
+.renewal-offer-terms p { margin-top: 3px; color: var(--text); font-size: 14px; line-height: 1.45; }
+.renewal-offer .renewal-offer-cta:disabled { width: 100%; min-height: 44px; opacity: 1; cursor: default; font-weight: 700; }
+.renewal-offer-note { margin-top: -6px; text-align: center; color: var(--text-dim); font-size: 12px; }
+.renewal-rules-preview { border-top: 1px solid var(--border); background: var(--surface-2); padding: 9px 16px 12px; font-size: 13px; }
+.renewal-rules-preview summary { cursor: pointer; font-weight: 650; }
+.renewal-rules-preview label { display: grid; gap: 4px; margin-top: 8px; }
+.renewal-rules-preview select { width: 100%; min-height: 36px; padding: 5px 9px; border: 1px solid var(--border); border-radius: 6px; color: var(--text); background: var(--surface); }
+.renewal-rules-preview p { margin: 8px 0 0; }
+@media (max-width: 360px) {
+  .renewal-offer-art { inset-inline-end: -22px; }
+  .renewal-offer-terms h3 { font-size: 14px; }
+  .renewal-offer-terms strong { font-size: 30px; }
+}
