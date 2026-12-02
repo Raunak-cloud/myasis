@@ -12,8 +12,10 @@ import type { SessionUser } from './auth.js';
 import { isAdmin } from './admin-access.js';
 export { isAdmin, adminAddresses } from './admin-access.js';
 import type { RedditMatchKeys } from './reddit-capi.js';
-import { activeBillingPass, managedCheckout, type CheckoutOptions } from './billing-checkouts.js';
-import { billingOffers } from './billing-policy.js';
+import { activeBillingPass, declinePersonalRenewal, managedCheckout, type CheckoutOptions } from './billing-checkouts.js';
+import { personalRenewal } from './personal-renewal.js';
+import type { PersonalRenewal } from '../src/renewal-offer.js';
+import { BillingPolicyError, billingOffers } from './billing-policy.js';
 import { fulfillPayment } from './billing-fulfillment.js';
 import type { BillingOffers } from '../src/billing-offers.js';
 import {freeApplicationAllowance,freeTrialOffer,hasExpiredApplicationPass} from './free-trial.js';
@@ -113,6 +115,7 @@ export interface BillingStatus {
   };
   totalRemaining: number;
   offers?: BillingOffers;
+  personalRenewal?: PersonalRenewal;
 }
 
 export async function billingStatus(userId: string, email?: string | null): Promise<BillingStatus> {
@@ -224,6 +227,7 @@ export async function billingStatus(userId: string, email?: string | null): Prom
     },
     totalRemaining: freeRemaining + paidRemaining,
     offers: billingOffers(await activeBillingPass(getPool(), userId), false),
+    personalRenewal: await personalRenewal(getPool(), userId),
   };
 }
 
@@ -245,6 +249,11 @@ export { checkoutDurationDays } from './billing-fulfillment.js';
 
 export async function createCheckout(user: SessionUser, planKey: PaidPlanKey, options: CheckoutOptions = {}) {
   return managedCheckout(getPool(), stripeClient, user, planKey, isAdmin(user.email), billingEnv(), options);
+}
+
+export async function declineRenewal(user: SessionUser) {
+  if (isAdmin(user.email)) throw new BillingPolicyError('There’s no available renewal offer to decline.', 410);
+  return declinePersonalRenewal(getPool(), stripeClient, user.id, billingEnv().mode);
 }
 
 export async function fulfillCheckoutSession(sessionId: string, expectedUserId?: string, redditMatch?: RedditMatchKeys) {

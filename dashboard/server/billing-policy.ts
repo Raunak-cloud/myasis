@@ -1,5 +1,6 @@
 import { PAID_PLANS, PASS_PLAN_KEYS, isPassPlanKey, type PaidPlanKey, type PassPlanKey } from '../src/pricing.js';
 import type { BillingOffer, BillingOffers } from '../src/billing-offers.js';
+import type { RenewalOffer } from '../src/renewal-offer.js';
 
 export const DAY_MS = 86_400_000;
 const QUOTE_LIFETIME_MS = 10 * 60_000;
@@ -25,6 +26,7 @@ export interface CheckoutQuote extends BillingOffer {
   amountCents: number;
   target: { priceCents: number; durationDays: number; applications: number; employerSiteApplications: number };
   periodStartedAt: string | null;
+  renewalOffer?: RenewalOffer;
 }
 function planRank(key: PassPlanKey): number { return PASS_PLAN_KEYS.indexOf(key); }
 

@@ -4,12 +4,13 @@ import { readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 import type Stripe from 'stripe';
 import { getPool } from './db/index.js';
-import { activeBillingPass, managedCheckout } from './billing-checkouts.js';
+import { activeBillingPass, declinePersonalRenewal, managedCheckout } from './billing-checkouts.js';
 import { fulfillPayment } from './billing-fulfillment.js';
 import { quoteCheckout, billingOffers, DAY_MS, type ActivePass } from './billing-policy.js';
 import { billingStatus } from './billing.js';
 import { accountDailyApplicationLimit } from './application-daily-limit.js';
 import { consumeApplicationCredit } from './application-credits.js';
+import { insertApplicationRow, markApplicationUnconfirmed } from './db/records.js';
 import { PAID_PLANS, planDailyApplicationLimit, type PassPlanKey } from '../src/pricing.js';
 
 // The deployment host has real analytics credentials. Fixture payments must
@@ -315,4 +316,84 @@ test('daily send limits follow the current highest active pass, expiry and accou
   await pool.query("UPDATE application_credit_grants SET expires_at=now()-interval '1 second' WHERE id=$1",[active.grant]);
   assert.equal(await accountDailyApplicationLimit('101'),100,'an expired pass no longer controls the account');
   assert.equal(planDailyApplicationLimit({hasActiveJobSearchPass:true},true),100,'admin allowance remains independent of a lower pass');
+});
+test('a personal checkout charges the exact offer once, and access follows confirmed distinct applications', async () => {
+  const accountId = '25';
+  await pool.query('INSERT INTO personal_renewal_offers(user_id,price_cents,duration_days,minimum_submissions) VALUES ($1,8399,30,300)', [accountId]);
+  const available = (await billingStatus(accountId)).personalRenewal!;
+  assert.equal(available.status, 'available');
+  assert.equal(available.offer.priceCents, 8399);
+  assert.equal((await billingStatus('26')).personalRenewal, undefined);
+  await assert.rejects(checkout(26, 'intensive-pass', { personalRenewal: true }), /no longer available/);
+  await assert.rejects(checkout(25, 'intensive-pass', { personalRenewal: true, amountCents: 1 }), /changed/);
+  const [first, same] = await Promise.all([
+    checkout(25, 'intensive-pass', { personalRenewal: true }),
+    checkout(25, 'intensive-pass', { personalRenewal: true }),
+  ]);
+  assert.equal(first.id, same.id);
+  const params = requests.at(-1)!;
+  assert.equal(params.mode, 'payment');
+  assert.equal(params.line_items![0].price_data!.unit_amount, 8399);
+  assert.equal(params.allow_promotion_codes, false);
+  assert.match(params.line_items![0].price_data!.product_data!.description!, /300 confirmed applications/);
+  paid(first.id);
+  await assert.rejects(fulfillPayment(pool, fake, first.id, '26'), /another account/);
+  await assert.rejects(declinePersonalRenewal(pool, () => fake, accountId, 'test'), /processing a payment/);
+  const callbacks = await Promise.all([
+    fulfillPayment(pool, fake, first.id, accountId), fulfillPayment(pool, fake, first.id, accountId),
+  ]);
+  assert.equal(callbacks.filter(entry => entry.fulfilled).length, 1);
+  assert.equal((await billingStatus(accountId)).personalRenewal?.status, 'active');
+  assert.equal((await billingStatus(accountId)).paid.expiresAt, null);
+
+  // Simulate day 31 without touching the machine clock or a live account.
+  const start = new Date(Date.now() - 31 * DAY_MS);
+  await pool.query('UPDATE application_credit_grants SET created_at=$2 WHERE user_id=$1', [accountId, start]);
+  await pool.query(`INSERT INTO applications(user_id,job_id,title,company,url,applied_at,submitted_by_myasis)
+    SELECT $1, n::text,'Analyst','Fixture','https://employer.example/job/'||n,$2,true FROM generate_series(1,299) n`,
+  [accountId, new Date(start.getTime() + DAY_MS)]);
+  const job = { title: 'Analyst', company: 'Fixture', url: 'https://employer.example/job/300', submittedByMyasis: true };
+  const finalTime = new Date(Date.now() - 1000);
+  await insertApplicationRow(accountId, { ...job, jobId: 'historic', url:'https://employer.example/job/old', appliedAt: new Date(start.getTime()-1) });
+  await insertApplicationRow(accountId, { ...job, jobId: 'historic-crosspost', platform: 'indeed', url:'https://employer.example/job/old' });
+  await insertApplicationRow(accountId, { ...job, jobId: 'crosspost', platform: 'indeed', applicationUrl: 'https://employer.example/job/1' });
+  await insertApplicationRow(accountId, { ...job, jobId: 'uncertain', url:'https://employer.example/job/uncertain', confirmationStatus: 'unconfirmed' });
+  const extended = await billingStatus(accountId);
+  assert.equal(extended.personalRenewal?.status, 'extended');
+  assert.equal(extended.personalRenewal.status === 'extended' && extended.personalRenewal.confirmedCount, 299);
+  assert.equal(extended.paid.hasActiveIntensivePass, true);
+
+  await insertApplicationRow(accountId, { ...job, jobId: 'final', url:'https://employer.example/job/final', appliedAt:finalTime });
+  const ended = await billingStatus(accountId);
+  assert.equal(ended.paid.hasActiveIntensivePass, false);
+  assert.equal(ended.personalRenewal, undefined);
+  assert.equal((await pool.query('SELECT expires_at FROM application_credit_grants WHERE user_id=$1', [accountId])).rows[0].expires_at.toISOString(), finalTime.toISOString());
+  await markApplicationUnconfirmed(accountId, 'seek', 'final', 'Fixture correction');
+  assert.equal((await billingStatus(accountId)).personalRenewal?.status, 'extended');
+});
+
+test('a declined renewal is permanently hidden, and its unpaid checkout is invalidated', async () => {
+  await pool.query('INSERT INTO personal_renewal_offers(user_id,price_cents,duration_days,minimum_submissions) VALUES (27,8399,30,300)');
+  const open = await checkout(27, 'intensive-pass', { personalRenewal: true });
+  await assert.rejects(declinePersonalRenewal(pool, () => fake, '26', 'test'), /no available/);
+  assert.equal((await billingStatus('27')).personalRenewal?.status, 'available');
+  await Promise.all([
+    declinePersonalRenewal(pool, () => fake, '27', 'test'),
+    declinePersonalRenewal(pool, () => fake, '27', 'test'),
+  ]);
+  assert.equal(sessions.get(open.id)?.status, 'expired');
+  assert.equal((await billingStatus('27')).personalRenewal, undefined);
+  await assert.rejects(checkout(27, 'intensive-pass', { personalRenewal: true }), /no longer available/);
+  const standard = await checkout(27, 'intensive-pass');
+  assert.equal(sessions.get(standard.id)?.amount_total, 9950);
+});
+
+test('a paid callback for a different amount cannot activate the promotion', async () => {
+  await pool.query('INSERT INTO personal_renewal_offers(user_id,price_cents,duration_days,minimum_submissions) VALUES (29,8399,30,300)');
+  const open = await checkout(29, 'intensive-pass', { personalRenewal: true });
+  paid(open.id, 8300);
+  const result = await fulfillPayment(pool, fake, open.id, '29');
+  assert.equal(result.refunded, true);
+  assert.equal(result.fulfilled, false);
+  assert.equal((await billingStatus('29')).personalRenewal?.status, 'available');
 });

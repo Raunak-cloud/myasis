@@ -24,7 +24,7 @@ test('new-user trial: atomic signup, employer-only defaults, shared five credits
  try{
   await pool.query(`CREATE SCHEMA ${schema};CREATE TABLE users(id BIGSERIAL PRIMARY KEY,email TEXT UNIQUE NOT NULL,name TEXT,avatar_url TEXT,google_id TEXT UNIQUE,last_login_at TIMESTAMPTZ,blocked_at TIMESTAMPTZ);ALTER SEQUENCE users_id_seq RESTART WITH 9000000000;`);
   const sql=readFileSync(new URL('./db/schema.sql',import.meta.url),'utf8');
-  for(const table of ['sessions','new_user_trials','billing_purchases','billing_checkout_intents','application_credit_grants','employer_site_credit_grants','monthly_application_usage','run_starts','application_reviews','application_review_operator_holds'])await pool.query(sql.match(new RegExp(`CREATE TABLE IF NOT EXISTS ${table} \\([\\s\\S]*?\\n\\);`))![0]);
+  for(const table of ['sessions','new_user_trials','billing_purchases','personal_renewal_offers','billing_checkout_intents','application_credit_grants','employer_site_credit_grants','monthly_application_usage','run_starts','application_reviews','application_review_operator_holds'])await pool.query(sql.match(new RegExp(`CREATE TABLE IF NOT EXISTS ${table} \\([\\s\\S]*?\\n\\);`))![0]);
   let email='new@trial.fixture.invalid',subject='new-subject';
   globalThis.fetch=(async url=>new Response(JSON.stringify(String(url).includes('/token')?{access_token:'fixture-token'}:{sub:subject,email,email_verified:true,name:'Trial Candidate'}),{headers:{'content-type':'application/json'}})) as typeof fetch;
   const signup=async()=>{const auth=googleAuthUrl();assert(auth.ok);return handleGoogleCallback('fixture-code',new URL(auth.url).searchParams.get('state'),auth.cookie.split(';')[0]);};

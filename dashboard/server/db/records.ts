@@ -1,4 +1,5 @@
-import { query } from './index.js';
+import { getPool, query } from './index.js';
+import { renewalApplicationWrite } from '../personal-renewal.js';
 import { accountAccess } from '../../../seek-bot/src/employer-account.js';
 import type { CandidateProfile } from '../candidate-profile.js';
 
@@ -131,42 +132,46 @@ interface ApplicationRow {
 export async function insertApplicationRow(uid: string, a: ApplicationRow, sourceRunId?: string): Promise<boolean> {
   // Attribution comes from the server's run capability, never an applied.json field.
   if (sourceRunId !== undefined && !/^[1-9]\d*$/.test(sourceRunId)) throw new Error('Invalid application source run.');
-  const rows = await query<{ id: string }>(
-    `INSERT INTO applications (
-       user_id, job_id, title, company, location, url, platform, score, salary,
-       work_arrangement, age_days_at_apply, cover_letter, answers, score_reasons,
-       outcome, applied_at, external, submitted_by_myasis, site, actions, resume_name, application_url, confirmation_status${sourceRunId ? ', source_run_id' : ''}
-     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23${sourceRunId ? ', (SELECT id FROM run_starts WHERE id=$24 AND user_id=$1)' : ''})
-     ON CONFLICT (user_id, platform, job_id) DO NOTHING
-     RETURNING id`,
-    [
-      uid, a.jobId, a.title, a.company, a.location ?? '', a.url ?? '',
-      a.platform ?? 'seek', a.score ?? 0, a.salary ?? null, a.workArrangement ?? null,
-      a.ageDaysAtApply ?? null, a.coverLetter ?? null,
-      JSON.stringify(a.answers ?? []), JSON.stringify(a.scoreReasons ?? []),
-      a.outcome ?? null, a.appliedAt ?? new Date(), a.external === true,
-      a.confirmationStatus === 'unconfirmed' ? false : a.submittedByMyasis ?? ((a.score ?? 0) > 0 || Boolean(a.coverLetter)),
-      a.site ?? null, JSON.stringify(a.actions ?? []), a.resumeName ?? null,
-      a.applicationUrl ?? null,
-      a.confirmationStatus ?? null,
-      ...(sourceRunId ? [sourceRunId] : []),
-    ],
-  );
-  return rows.length > 0;
+  return renewalApplicationWrite(getPool(), uid, async db => {
+    const result = await db.query<{ id: string }>(
+      `INSERT INTO applications (
+         user_id, job_id, title, company, location, url, platform, score, salary,
+         work_arrangement, age_days_at_apply, cover_letter, answers, score_reasons,
+         outcome, applied_at, external, submitted_by_myasis, site, actions, resume_name, application_url, confirmation_status${sourceRunId ? ', source_run_id' : ''}
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23${sourceRunId ? ', (SELECT id FROM run_starts WHERE id=$24 AND user_id=$1)' : ''})
+       ON CONFLICT (user_id, platform, job_id) DO NOTHING
+       RETURNING id`,
+      [
+        uid, a.jobId, a.title, a.company, a.location ?? '', a.url ?? '',
+        a.platform ?? 'seek', a.score ?? 0, a.salary ?? null, a.workArrangement ?? null,
+        a.ageDaysAtApply ?? null, a.coverLetter ?? null,
+        JSON.stringify(a.answers ?? []), JSON.stringify(a.scoreReasons ?? []),
+        a.outcome ?? null, a.appliedAt ?? new Date(), a.external === true,
+        a.confirmationStatus === 'unconfirmed' ? false : a.submittedByMyasis ?? ((a.score ?? 0) > 0 || Boolean(a.coverLetter)),
+        a.site ?? null, JSON.stringify(a.actions ?? []), a.resumeName ?? null,
+        a.applicationUrl ?? null,
+        a.confirmationStatus ?? null,
+        ...(sourceRunId ? [sourceRunId] : []),
+      ],
+    );
+    return result.rows.length > 0;
+  });
 }
 
 /** Operator correction, never a retry. Keep the original application and trace
  * for duplicate protection; append an audit event atomically and idempotently. */
 export async function markApplicationUnconfirmed(uid: string, platform: string, jobId: string, reason: string): Promise<boolean> {
   if (!reason.trim()) throw new Error('A confirmation correction requires a reason.');
-  const rows = await query<{ id: string }>(`WITH corrected AS (
-    UPDATE applications SET confirmation_status = 'unconfirmed', submitted_by_myasis = false
-    WHERE user_id = $1 AND platform = $2 AND job_id = $3 AND confirmation_status IS DISTINCT FROM 'unconfirmed'
-    RETURNING user_id, job_id, title, company, url
-  ) INSERT INTO run_events(user_id, job_id, status, title, company, reason, url)
-    SELECT user_id, job_id, 'unconfirmed', title, company, $4, url FROM corrected RETURNING id`,
-  [uid, platform, jobId, reason]);
-  return rows.length > 0;
+  return renewalApplicationWrite(getPool(), uid, async db => {
+    const result = await db.query<{ id: string }>(`WITH corrected AS (
+      UPDATE applications SET confirmation_status = 'unconfirmed', submitted_by_myasis = false
+      WHERE user_id = $1 AND platform = $2 AND job_id = $3 AND confirmation_status IS DISTINCT FROM 'unconfirmed'
+      RETURNING user_id, job_id, title, company, url
+    ) INSERT INTO run_events(user_id, job_id, status, title, company, reason, url)
+      SELECT user_id, job_id, 'unconfirmed', title, company, $4, url FROM corrected RETURNING id`,
+    [uid, platform, jobId, reason]);
+    return result.rows.length > 0;
+  });
 }
 
 interface SiteAccountUse {

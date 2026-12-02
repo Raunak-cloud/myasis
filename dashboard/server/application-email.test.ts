@@ -37,6 +37,7 @@ test('production email backend validates exact approvals and attachments; uncert
     if (statement.startsWith('SELECT u.email,p.email')) return { rows: [{ email: 'candidate@fixture.invalid', profile_email: 'candidate@fixture.invalid' }] };
     if (statement.startsWith('SELECT key,value FROM settings')) return { rows: [] };
     if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(statement)) return { rows: [] };
+    if (statement.includes('FROM personal_renewal_offers')) return { rows: [], rowCount: 0 };
     if (statement.includes('FROM run_starts r JOIN users')) return { rows: params[0] === owner && ['2001','2002'].includes(params[1]) ? [{ id: params[1] }] : [] };
     if (statement.includes('FROM application_reviews')) return { rows: params[0] === owner && reviews.has(params[1]) ? [reviews.get(params[1])] : [] };
     if (statement.startsWith('SELECT gmail_email')) return { rows: [{ current: true, same_address: true, gmail_email: 'candidate@fixture.invalid', scope: `${GMAIL_READ_SCOPE} ${GMAIL_SEND_SCOPE}`, last_error: null }] };

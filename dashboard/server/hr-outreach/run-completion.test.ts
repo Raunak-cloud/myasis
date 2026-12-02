@@ -30,6 +30,7 @@ test('sync attributes only new inserts to server source run; historical/conflict
   const original=pool.query,dir=mkdtempSync(join(tmpdir(),'owtomate-hr-origin-'));
   const stored=new Map<string,{source:string|null;confirmed:boolean}>([['historical',{source:null,confirmed:true}],['earlier-run',{source:'98',confirmed:true}]]);
   pool.query=(async(sql:string,params:any[]=[])=>{
+    if(sql.includes('FROM personal_renewal_offers'))return {rows:[],rowCount:0};
     assert.match(sql,/INSERT INTO applications/);assert.match(sql,/ON CONFLICT \(user_id, platform, job_id\) DO NOTHING/);
     if(params.length===24)assert.match(sql,/SELECT id FROM run_starts WHERE id=\$24 AND user_id=\$1/);
     if(stored.has(params[1]))return {rows:[]};

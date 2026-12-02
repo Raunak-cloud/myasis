@@ -284,6 +284,18 @@ CREATE INDEX IF NOT EXISTS billing_purchases_user_idx ON billing_purchases(user_
 ALTER TABLE billing_purchases ADD COLUMN IF NOT EXISTS purchase_kind TEXT NOT NULL DEFAULT 'purchase';
 ALTER TABLE billing_purchases ADD COLUMN IF NOT EXISTS pricing_snapshot JSONB NOT NULL DEFAULT '{}'::jsonb;
 
+CREATE TABLE IF NOT EXISTS personal_renewal_offers (
+  user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  price_cents INTEGER NOT NULL CHECK (price_cents > 0),
+  duration_days INTEGER NOT NULL CHECK (duration_days > 0),
+  minimum_submissions INTEGER NOT NULL CHECK (minimum_submissions > 0),
+  declined_at TIMESTAMPTZ,
+  purchase_id BIGINT UNIQUE REFERENCES billing_purchases(id) ON DELETE CASCADE,
+  confirmed_count INTEGER NOT NULL DEFAULT 0 CHECK (confirmed_count >= 0),
+  managed_expires_at TIMESTAMPTZ,
+  CHECK (declined_at IS NULL OR purchase_id IS NULL)
+);
+
 -- One resumable payment intent per account/mode prevents parallel tabs from
 -- opening separate payable checkouts for the same current plan state.
 CREATE TABLE IF NOT EXISTS billing_checkout_intents (
@@ -453,6 +465,8 @@ CREATE TABLE IF NOT EXISTS application_email_sends (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS application_email_one_send_idx ON application_email_sends(user_id,job_key)
   WHERE status IN ('sending','sent','uncertain');
+ALTER TABLE application_email_sends ADD COLUMN IF NOT EXISTS send_attempt_at TIMESTAMPTZ;
+ALTER TABLE application_email_sends ALTER COLUMN send_attempt_at SET DEFAULT now();
 
 -- The candidate's answer bank: answered once in the dashboard, reused on
 -- every later form that asks the same thing.

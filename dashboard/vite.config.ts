@@ -50,6 +50,7 @@ import { listAnswers, saveAnswers, deleteAnswer, AnswersValidationError } from '
 import {
   billingStatus,
   createCheckout,
+  declineRenewal,
   BillingPolicyError,
   fulfillCheckoutSession,
   handleStripeWebhook,
@@ -327,6 +328,7 @@ function dataApi(): Plugin {
             return send(await createCheckout(user, body.planKey, {
               quotedAt: body.quotedAt, sourceGrantId: body.sourceGrantId,
               amountCents: body.amountCents, expiresAt: body.expiresAt,
+              personalRenewal: body.personalRenewal === true,
             }));
           } catch (error) {
             if (error instanceof BillingPolicyError) return send({ error: error.message }, error.status);
@@ -335,6 +337,28 @@ function dataApi(): Plugin {
             const ours = /not configured|top-ups require|top-up checkout/i.test(message);
             if (!ours) console.warn('[billing] checkout failed:', message);
             return send({ error: ours ? message : 'Checkout could not be opened. Try again in a minute.' }, 503);
+          }
+        });
+      }
+
+      case '/api/billing/renewal/decline': {
+        if (req.method !== 'POST') return send({ error: 'POST required' }, 405);
+        if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') {
+          return send({ error: 'Make this choice from your Owtomate dashboard.' }, 403);
+        }
+        if (typeof req.headers['content-type'] !== 'string' || !/^application\/json(?:;|$)/i.test(req.headers['content-type'])) {
+          return send({ error: 'Confirmation must be sent as JSON.' }, 415);
+        }
+        return Promise.all([getUser(), readBody()]).then(async ([user, body]) => {
+          if (!user) return send({ error: 'Sign in to manage this offer.' }, 401);
+          if (body?.confirm !== true) return send({ error: 'Confirm that you want to permanently decline this offer.' }, 400);
+          try {
+            await declineRenewal(user);
+            return send({ ok: true });
+          } catch (error) {
+            if (error instanceof BillingPolicyError) return send({ error: error.message }, error.status);
+            console.warn('[billing] decline failed:', (error as Error).message);
+            return send({ error: 'The offer could not be declined. Please try again.' }, 503);
           }
         });
       }

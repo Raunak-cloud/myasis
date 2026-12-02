@@ -486,6 +486,12 @@ async function prepareAndStart(request: StartRunRequest): Promise<StartRunOutcom
         // with only their free allowance borrow one until a submission lands.
         borrowFreeProxy = accountAllowance.paid.remaining < 1 && (sponsored || Boolean(bonus) || allowance.free.remaining > 0 || Boolean(selections));
         if (!selections && !unlimitedApplications) overrides.MAX_APPS_PER_RUN = String(Math.min(Number(overrides.MAX_APPS_PER_RUN || 1), allowance.totalRemaining));
+        const renewal = accountAllowance.personalRenewal;
+        if (renewal?.status === 'extended' && request.applicationMode !== 'semi-auto' && !sponsored && !bonus) {
+          const untilTarget = renewal.offer.minimumSubmissions - renewal.confirmedCount;
+          const current = overrides.MAX_APPS_PER_RUN === 'none' ? Infinity : Number(overrides.MAX_APPS_PER_RUN || 1);
+          overrides.MAX_APPS_PER_RUN = String(Math.min(current, Math.max(1, untilTarget)));
+        }
       }
     } catch (error) {
       return { ok: false, status: 503, error: `Could not verify run allowance: ${(error as Error).message}` };

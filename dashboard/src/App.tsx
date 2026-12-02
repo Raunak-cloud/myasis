@@ -18,13 +18,14 @@ const AdminPanel = lazy(() => import('./components/AdminPanel').then((m) => ({ d
 const PricingPanel = lazy(() => import('./components/PricingPanel').then((m) => ({ default: m.PricingPanel })));
 const SupportPanel = lazy(() => import('./components/SupportPanel').then((m) => ({ default: m.SupportPanel })));
 const MarketingAgent = lazy(() => import('./components/MarketingAgent').then((m) => ({ default: m.MarketingAgent })));
+const PersonalRenewalOffer = lazy(() => import('./components/PersonalRenewalOffer').then((m) => ({ default: m.PersonalRenewalOffer })));
 import { daysSince } from './format';
 import { useAuth, wasSignedIn } from './components/SignIn';
 import { Landing } from './components/Landing';
 import { MascotLogo } from './components/MascotLogo';
 import { applyTheme, loadThemePref, resolvedTheme, saveThemePref, type ThemePref } from './theme';
 import { useEntitlements } from './entitlements';
-import { planName, shortDate, useBillingStatus } from './billing';
+import { BILLING_CHANGED, planName, shortDate, useBillingStatus } from './billing';
 import { stopSimulation, useSimulation } from './simulation';
 import { useBoardsStatus, visibleJobBoards } from './boards';
 import { useRouteStatus } from './route';
@@ -235,6 +236,7 @@ export default function App() {
     void (async () => {
       await load();
       if (!active) return;
+      window.dispatchEvent(new Event(BILLING_CHANGED));
       setToast(exitCode != null && exitCode !== 0 ? 'The run stopped. Check Activity for the result.' : applicationMode === 'semi-auto' ? `Preparation finished, ${prepared ?? 0} ready for review` : `Run finished${applied ? `, ${applied} submitted` : ''}`);
     })();
     return () => { active = false; };
@@ -537,6 +539,9 @@ export default function App() {
         )}
         <div className="page-content">
           <Suspense fallback={<div className="job-meta">Loading…</div>}>
+          {billing?.personalRenewal?.accountId === user.id && (
+            <PersonalRenewalOffer key={user.id} name={user.name ?? ''} renewal={billing.personalRenewal} checkoutEnabled={billing.configured} />
+          )}
           {tab === 'run' && (
             <RunPanel
               lastRunAt={lastRunAt}

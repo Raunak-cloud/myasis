@@ -14,6 +14,7 @@ import { submittedToday } from './today.js';
 import { accountDailyApplicationLimit } from './application-daily-limit.js';
 import { saveApplicationReview } from './application-reviews.js';
 import { validApplicationEmail } from '../../seek-bot/src/application-email-message.js';
+import { lockRenewalProgress, refreshRenewalProgress } from './personal-renewal.js';
 
 /** Auto permission comes from a live owner-bound run capability, never from model text. */
 export async function sendAutomaticApplicationEmail(userId: string, runId: string, input: PreparedApplication): Promise<EmailReceipt> {
@@ -44,14 +45,16 @@ async function recordReceipt(userId: string, draft: PreparedApplication, receipt
   const client = await getPool().connect();
   try {
     await client.query('BEGIN');
+    const trackRenewal = await lockRenewalProgress(client, userId);
     await client.query("UPDATE application_email_sends SET status='sent',message_id=$4,thread_id=$5,updated_at=now() WHERE user_id=$1 AND review_id=$2 AND revision=$3", [userId, draft.id, draft.revision, receipt.messageId, receipt.threadId || null]);
     // Bind to the original durable send claim, including delayed receipt recovery.
     // Neither a model-authored draft nor a later retry may relabel old mail.
-    await client.query(`INSERT INTO applications(user_id,job_id,title,company,location,url,platform,score,cover_letter,answers,external,submitted_by_myasis,resume_name,source_run_id)
+    const application = await client.query(`INSERT INTO applications(user_id,job_id,title,company,location,url,platform,score,cover_letter,answers,external,submitted_by_myasis,resume_name,source_run_id)
       VALUES($1,$2,$3,$4,$5,$6,$7,0,$8,$9,true,true,$10,
         (SELECT source_run_id FROM application_email_sends WHERE user_id=$1 AND review_id=$11 AND revision=$12))
       ON CONFLICT(user_id,platform,job_id) DO NOTHING`,
     [userId, draft.job.id, draft.job.title, draft.job.company, draft.job.location || '', draft.job.url, draft.job.platform || 'seek', draft.coverLetter, JSON.stringify(draft.answers), draft.resume,draft.id,draft.revision]);
+    if (trackRenewal && application.rowCount) await refreshRenewalProgress(client, userId);
     await client.query("UPDATE application_reviews SET status='applied',detail='Application email sent.',updated_at=now() WHERE user_id=$1 AND id=$2 AND payload->>'revision'=$3", [userId, draft.id, draft.revision]);
     await client.query('COMMIT'); return receipt;
   } catch (error) { await client.query('ROLLBACK'); throw error; }
@@ -88,7 +91,8 @@ export async function sendApprovedApplicationEmail(userId: string, reviewId: str
     AND (review_id<>$3 OR revision<>$4) AND status IN ('sending','sent','uncertain')`, [userId, jobKey, reviewId, revision]);
   if (unresolved) throw new GmailServiceError('uncertain', 'An earlier email for this job is sent or uncertain. Check Sent before preparing another version.');
   const claimed = await query<SendRow>(`INSERT INTO application_email_sends(user_id,review_id,revision,job_key,status,source_run_id) VALUES($1,$2,$3,$4,'sending',$5)
-    ON CONFLICT(user_id,review_id,revision) DO UPDATE SET status='sending',source_run_id=EXCLUDED.source_run_id,updated_at=now() WHERE application_email_sends.status='failed'
+    ON CONFLICT(user_id,review_id,revision) DO UPDATE SET status='sending',source_run_id=EXCLUDED.source_run_id,updated_at=now(),
+      send_attempt_at=now() WHERE application_email_sends.status='failed'
     RETURNING status,message_id,thread_id`, [userId, reviewId, revision, jobKey,sourceRunId??null]).catch(error => {
       if (error?.code === '23505') throw new GmailServiceError('uncertain', 'Another email send for this job is in progress or uncertain.');
       throw error;

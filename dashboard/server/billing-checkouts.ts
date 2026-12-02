@@ -3,9 +3,10 @@ import type { Pool, PoolClient } from 'pg';
 import type Stripe from 'stripe';
 import { PAID_PLANS, PASS_PLAN_KEYS, type PaidPlanKey } from '../src/pricing.js';
 import { BillingPolicyError, CHECKOUT_LIFETIME_SECONDS, quoteCheckout, validateQuoteTime, type ActivePass, type CheckoutQuote } from './billing-policy.js';
+import { availableRenewal } from './personal-renewal.js';
 
 type Db = Pick<PoolClient, 'query'>;
-export interface CheckoutOptions { quotedAt?: unknown; sourceGrantId?: unknown; amountCents?: unknown; expiresAt?: unknown }
+export interface CheckoutOptions { quotedAt?: unknown; sourceGrantId?: unknown; amountCents?: unknown; expiresAt?: unknown; personalRenewal?: boolean }
 export interface CheckoutIntent {
   id: string; user_id: string; plan_key: PaidPlanKey; stripe_mode: 'live' | 'test'; state: string;
   stripe_checkout_session_id: string | null; quote: CheckoutQuote;
@@ -53,8 +54,28 @@ function priceData(quote: CheckoutQuote): Stripe.Checkout.SessionCreateParams.Li
     : plan.kind === 'pass'
       ? `${quote.planKey === 'intensive-pass' ? 'Unlimited applications' : `${quote.additionalApplications} application credits`} · ${quote.target.durationDays} days · no automatic renewal`
       : plan.description;
+  const renewalDescription = quote.renewalOffer &&
+    `${quote.target.durationDays} days. If you’re below ${quote.renewalOffer.minimumSubmissions} confirmed applications, access extends until you reach that total at no extra cost. No automatic renewal.`;
   return { currency: 'aud', unit_amount: quote.amountCents, tax_behavior: 'inclusive',
-    product_data: { name: quote.kind === 'upgrade' ? `Upgrade to ${plan.name}` : plan.name, description: description + employerDetails } };
+    product_data: { name: quote.kind === 'upgrade' ? `Upgrade to ${plan.name}` : plan.name,
+      description: renewalDescription || description + employerDetails } };
+}
+
+async function withCheckoutLock<T>(pool: Pool, userId: string, mode: 'live' | 'test', action: (client: PoolClient) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  const lock = `billing-checkout:${userId}:${mode}`;
+  let locked = false;
+  try {
+    await client.query('SELECT pg_advisory_lock(hashtextextended($1, 0))', [lock]); locked = true;
+    return await action(client);
+  } finally {
+    let releaseError: Error | undefined;
+    if (locked) {
+      try { await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [lock]); }
+      catch (error) { releaseError = error instanceof Error ? error : new Error('Could not release checkout lock.'); }
+    }
+    client.release(releaseError);
+  }
 }
 
 /** Serialize checkout links separately from application-credit deductions. Persist
@@ -64,14 +85,19 @@ export async function managedCheckout(
   user: { id: string; email: string }, planKey: PaidPlanKey, admin: boolean,
   env: { mode: 'live' | 'test'; baseUrl: string; automaticTax: boolean }, options: CheckoutOptions = {},
 ): Promise<{ id: string; url: string }> {
-  const client = await pool.connect();
-  const lock = `billing-checkout:${user.id}:${env.mode}`;
-  let locked = false;
-  try {
-    await client.query('SELECT pg_advisory_lock(hashtextextended($1, 0))', [lock]); locked = true;
+  return withCheckoutLock(pool, user.id, env.mode, async client => {
     const active = await activeBillingPass(client, user.id);
     const quotedAt = validateQuoteTime(options.quotedAt);
     const quote = quoteCheckout(planKey, active, admin, quotedAt);
+    if (options.personalRenewal) {
+      const offer = await availableRenewal(client, user.id);
+      if (planKey !== 'intensive-pass' || !offer) throw new BillingPolicyError('This renewal offer is no longer available.', 410);
+      if (active) throw new BillingPolicyError('Your current pass must finish before you use this renewal offer.');
+      quote.renewalOffer = offer;
+      quote.amountCents = offer.priceCents;
+      quote.target.priceCents = offer.priceCents;
+      quote.target.durationDays = offer.durationDays;
+    }
     assertExpectedOffer(options, quote);
     const stripe = typeof stripeSource === 'function' ? stripeSource() : stripeSource;
     const pendingResult = await client.query<CheckoutIntent>(
@@ -98,6 +124,8 @@ export async function managedCheckout(
       }
       const same = pending.plan_key === planKey && pending.quote.sourceGrantId === quote.sourceGrantId
         && pending.quote.upgradePricingVersion === quote.upgradePricingVersion
+        && pending.quote.renewalOffer?.minimumSubmissions === quote.renewalOffer?.minimumSubmissions
+        && pending.quote.target.durationDays === quote.target.durationDays
         && pending.quote.expiresAt === quote.expiresAt && pending.quote.amountCents === quote.amountCents
         && pending.quote.additionalApplications === quote.additionalApplications
         && pending.quote.additionalEmployerSiteApplications === quote.additionalEmployerSiteApplications && pending.expires_at.getTime() > Date.now();
@@ -118,7 +146,7 @@ export async function managedCheckout(
     const metadata = { userId: user.id, planKey, durationDays: String(quote.target.durationDays), checkoutIntentId: id, checkoutVersion: '1' };
     const params: Stripe.Checkout.SessionCreateParams = {
       mode: 'payment', expires_at: expiresAt, customer_creation: 'always', customer_email: user.email,
-      client_reference_id: user.id, allow_promotion_codes: quote.kind !== 'upgrade',
+      client_reference_id: user.id, allow_promotion_codes: quote.kind !== 'upgrade' && !quote.renewalOffer,
       automatic_tax: { enabled: env.automaticTax },
       line_items: [{ quantity: 1, price_data: priceData(quote) }], metadata,
       ...(quote.amountCents > 0 ? { payment_intent_data: { metadata } } : {}),
@@ -139,12 +167,27 @@ export async function managedCheckout(
     if (!session.url) throw new Error('The payment provider did not return a checkout URL.');
     await client.query("UPDATE billing_checkout_intents SET stripe_checkout_session_id=$2,state='open' WHERE id=$1 AND state='creating'", [id, session.id]);
     return { id: session.id, url: session.url };
-  } finally {
-    let releaseError: Error | undefined;
-    if (locked) {
-      try { await client.query('SELECT pg_advisory_unlock(hashtextextended($1, 0))', [lock]); }
-      catch (error) { releaseError = error instanceof Error ? error : new Error('Could not release checkout lock.'); }
+  });
+}
+
+export async function declinePersonalRenewal(pool: Pool, stripeSource: () => Stripe, userId: string, mode: 'live' | 'test') {
+  return withCheckoutLock(pool, userId, mode, async client => {
+    const pending = (await client.query<CheckoutIntent>(`SELECT * FROM billing_checkout_intents
+      WHERE user_id=$1 AND stripe_mode=$2 AND quote ? 'renewalOffer' AND state IN ('creating','open','processing')`, [userId, mode])).rows[0];
+    if (pending) {
+      const stripe = stripeSource();
+      let session = pending.stripe_checkout_session_id
+        ? await stripe.checkout.sessions.retrieve(pending.stripe_checkout_session_id)
+        : await stripe.checkout.sessions.create(pending.stripe_params, { idempotencyKey: `checkout:${pending.id}` });
+      if (session.status === 'open' && session.payment_status === 'unpaid') session = await stripe.checkout.sessions.expire(session.id);
+      if (session.status !== 'expired' || session.payment_status !== 'unpaid') {
+        throw new BillingPolicyError('This checkout is processing a payment. Check its status before declining.');
+      }
+      await client.query(`UPDATE billing_checkout_intents SET state='expired',stripe_checkout_session_id=$2
+        WHERE id=$1 AND state IN ('creating','open','processing')`, [pending.id, session.id]);
     }
-    client.release(releaseError);
-  }
+    const declined = await client.query(`UPDATE personal_renewal_offers SET declined_at=COALESCE(declined_at,now())
+      WHERE user_id=$1 AND purchase_id IS NULL RETURNING user_id`, [userId]);
+    if (!declined.rowCount) throw new BillingPolicyError('There’s no available renewal offer to decline.', 410);
+  });
 }

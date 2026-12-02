@@ -38,23 +38,65 @@ function RenewalRulesPreview({ offer }: { offer: RenewalOffer }) {
   );
 }
 
-export function RenewalOfferPreview({ name, offer, onClose }: { name: string; offer: RenewalOffer; onClose: () => void }) {
+export function RenewalOfferPreview({ name, offer, onClose, customer }: {
+  name: string; offer: RenewalOffer; onClose: () => void; customer?: { checkoutEnabled: boolean; onDeclined: () => void };
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const firstName = name.trim().split(/\s+/)[0];
   const savings = RENEWAL_PLAN.priceCents - offer.priceCents;
+  const [confirmDecline, setConfirmDecline] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const keepOffer = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     dialog.current?.showModal();
   }, []);
+  useEffect(() => {
+    if (confirmDecline) keepOffer.current?.focus();
+  }, [confirmDecline]);
+
+  async function respond(decline: boolean) {
+    if (!customer || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const response = await fetch(decline ? '/api/billing/renewal/decline' : '/api/billing/checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(decline ? { confirm: true } : {
+          planKey: RENEWAL_PLAN.key, personalRenewal: true, amountCents: offer.priceCents,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Please try again.');
+      if (decline) customer.onDeclined();
+      else window.location.assign(result.url);
+    } catch (reason) {
+      setError((reason as Error).message);
+      setBusy(false);
+    }
+  }
 
   return (
-    <dialog ref={dialog} className="renewal-preview" aria-labelledby="renewal-preview-title"
-      onClose={onClose} onClick={event => event.stopPropagation()}>
+    <dialog ref={dialog} className="renewal-preview" aria-labelledby={confirmDecline ? 'decline-renewal-title' : 'renewal-preview-title'}
+      onClose={onClose} onCancel={event => {
+        if (busy || confirmDecline) event.preventDefault();
+        if (confirmDecline && !busy) { setConfirmDecline(false); setError(''); }
+      }} onClick={event => event.stopPropagation()}>
       <header className="renewal-preview-header">
-        <span>Admin preview{name ? ` · ${name}` : ''}</span>
-        <form method="dialog"><button className="btn btn-small" type="submit" autoFocus>Close preview</button></form>
+        <span>{customer ? 'Personal renewal offer' : `Admin preview${name ? ` · ${name}` : ''}`}</span>
+        <form method="dialog"><button className="btn btn-small" type="submit" disabled={busy} autoFocus>{customer ? 'Close' : 'Close preview'}</button></form>
       </header>
-      <article className="renewal-offer">
+      {confirmDecline ? <section className="renewal-decline-confirmation">
+        <h2 id="decline-renewal-title">Permanently decline this offer?</h2>
+        <p>The {aud(offer.priceCents)} price and the no-cost extension will no longer be available to you.</p>
+        {error && <p className="banner banner-bad" role="alert">{error}</p>}
+        <div className="renewal-decline-actions">
+          <button ref={keepOffer} className="btn" type="button" disabled={busy} onClick={() => { setConfirmDecline(false); setError(''); }}>Keep offer</button>
+          <button className="btn btn-danger-solid" type="button" disabled={busy} onClick={() => void respond(true)}>{busy ? 'Declining…' : 'Decline permanently'}</button>
+        </div>
+      </section> : <article className="renewal-offer">
         <div className="renewal-offer-hero">
           <div className="renewal-offer-art" aria-hidden="true">
             <MascotLogo size={78} />
@@ -72,11 +114,15 @@ export function RenewalOfferPreview({ name, offer, onClose }: { name: string; of
             <h3><strong>{offer.minimumSubmissions}</strong> confirmed applications</h3>
             <p>If you haven’t reached {offer.minimumSubmissions} new confirmed applications after {offer.durationDays} days, your pass stays active at no extra cost until you do.</p>
           </div>
-          <button className="btn primary renewal-offer-cta" type="button" disabled>Renew for {aud(offer.priceCents)}</button>
+          {error && <p className="banner banner-bad" role="alert">{error}</p>}
+          <button className="btn primary renewal-offer-cta" type="button" disabled={!customer?.checkoutEnabled || busy} onClick={() => void respond(false)}>
+            {busy ? 'Opening checkout…' : `Renew for ${aud(offer.priceCents)}`}
+          </button>
           <p className="renewal-offer-note">No automatic renewal</p>
+          {customer && <button className="btn renewal-decline" type="button" disabled={busy} onClick={() => { setConfirmDecline(true); setError(''); }}>Decline offer</button>}
         </div>
-      </article>
-      <RenewalRulesPreview offer={offer} />
+      </article>}
+      {!customer && <RenewalRulesPreview offer={offer} />}
     </dialog>
   );
 }

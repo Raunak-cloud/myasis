@@ -9,6 +9,11 @@ export interface RenewalOffer {
   durationDays: number;
 }
 
+export type PersonalRenewal = { accountId: string; offer: RenewalOffer } & (
+  { status: 'available' } |
+  { status: 'active' | 'extended'; confirmedCount: number; startsAt: string; expiresAt: string | null }
+);
+
 export interface RenewalApplication {
   vacancyKey: string;
   submittedAt: number;

@@ -4,6 +4,7 @@ import type Stripe from 'stripe';
 import { PAID_PLANS, isPaidPlanKey, isPassPlanKey, type PaidPlanKey } from '../src/pricing.js';
 import { activeBillingPass, type CheckoutIntent } from './billing-checkouts.js';
 import { DAY_MS, type CheckoutQuote } from './billing-policy.js';
+import { availableRenewal, refreshRenewalProgress } from './personal-renewal.js';
 import { reportRedditConversion, type RedditMatchKeys } from './reddit-capi.js';
 
 export function checkoutDurationDays(planKey: PaidPlanKey, metadata: Record<string, string> | null | undefined): number {
@@ -84,6 +85,13 @@ export async function fulfillPayment(pool: Pool, stripe: Stripe, sessionId: stri
           : !active || active.grantId !== quote.sourceGrantId || active.expiresAt !== quote.expiresAt
             || (quote.kind === 'topup' && active.planKey === 'intensive-pass'))
         || (quote.expiresAt !== null && Date.parse(quote.expiresAt) <= now);
+      if (quote.renewalOffer) {
+        const offer = await availableRenewal(client, userId, true);
+        stale ||= !offer || quote.kind !== 'purchase' || planKey !== 'intensive-pass'
+          || session.amount_total !== offer.priceCents || quote.amountCents !== offer.priceCents
+          || offer.durationDays !== quote.target.durationDays
+          || offer.minimumSubmissions !== quote.renewalOffer.minimumSubmissions;
+      }
     } else {
       // Old links can still reach Stripe after deployment. Never bank a second
       // full pass or a downgrade from one of those links; return the payment.
@@ -105,11 +113,12 @@ export async function fulfillPayment(pool: Pool, stripe: Stripe, sessionId: stri
     const kind = quote?.kind ?? (plan.kind === 'pass' ? 'purchase' : 'topup');
     const applications = quote?.additionalApplications ?? plan.applications;
     const startsAt = new Date(now).toISOString();
-    const expiresAt = kind === 'purchase' ? new Date(now + durationDays * DAY_MS).toISOString()
+    const expiresAt = kind === 'purchase' ? quote?.renewalOffer ? null : new Date(now + durationDays * DAY_MS).toISOString()
       : quote?.expiresAt ?? active?.expiresAt ?? null;
     const snapshot = { priceCents: kind === 'upgrade' ? quote!.target.priceCents : session.amount_total!,
       durationMs: durationDays * DAY_MS, durationDays, applications: quote?.target.applications ?? plan.applications,
-      periodStartedAt: kind === 'upgrade' ? quote!.periodStartedAt : startsAt, expiresAt };
+      periodStartedAt: kind === 'upgrade' ? quote!.periodStartedAt : startsAt, expiresAt,
+      ...(quote?.renewalOffer ? { renewalOffer: quote.renewalOffer } : {}) };
     const purchase = await client.query<{ id: string }>(`INSERT INTO billing_purchases
       (user_id,stripe_checkout_session_id,stripe_payment_intent_id,plan_key,applications_granted,amount_paid,currency,purchase_kind,pricing_snapshot)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(stripe_checkout_session_id) DO NOTHING RETURNING id`,
@@ -118,6 +127,10 @@ export async function fulfillPayment(pool: Pool, stripe: Stripe, sessionId: stri
     if (!purchase.rows[0]) { await client.query('COMMIT'); transaction = false; return baseResult; }
     await client.query(`INSERT INTO application_credit_grants(user_id,purchase_id,credits_total,expires_at,created_at)
       VALUES($1,$2,$3,$4,$5)`, [userId, purchase.rows[0].id, applications, expiresAt, startsAt]);
+    if (quote?.renewalOffer) {
+      await client.query('UPDATE personal_renewal_offers SET purchase_id=$2 WHERE user_id=$1', [userId, purchase.rows[0].id]);
+      await refreshRenewalProgress(client, userId);
+    }
     // Older open quotes retain their price and receive the employer-site benefit now included in that tier.
     let employerCredits = quote?.additionalEmployerSiteApplications ?? plan.employerSiteApplications;
     if (kind === 'upgrade' && active && quote && employerCredits > 0 && quote.additionalEmployerSiteApplications === undefined) {

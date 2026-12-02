@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import type { BillingOffers } from './billing-offers.js';
 import type { FreeTrialOffer } from './free-trial.js';
 import { BOARDS_CHANGED } from './boards.js';
+import type { PersonalRenewal } from './renewal-offer.js';
 
 /**
  * The account's plan and application allowance, as the server counts them.
@@ -26,6 +27,7 @@ export interface BillingStatus {
   };
   totalRemaining: number;
   offers?: BillingOffers;
+  personalRenewal?: PersonalRenewal;
 }
 
 /** Fired by anything that changes the allowance — a purchase confirmed, a pass granted — so every copy refreshes. */
