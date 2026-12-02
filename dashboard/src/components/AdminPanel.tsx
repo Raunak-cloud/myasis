@@ -12,6 +12,7 @@ import { AdminEmailDialog } from './AdminEmailDialog';
 import { AdminUserPreferences } from './AdminUserPreferences';
 import { AdminUserDashboard } from './AdminUserDashboard';
 import {AdminBonusRun} from './AdminBonusRun';
+import { RenewalOfferPreview, type RenewalOffer } from './RenewalOfferPreview';
 import type { AdminPreferenceSection } from '../admin-user-preferences';
 import { RunDiagnostics } from './RunDiagnostics';
 import type { RouteStatus } from '../route';
@@ -108,6 +109,7 @@ interface Overview {
 }
 
 interface UserDetail extends AdminUser {
+  renewalOfferPreview?: RenewalOffer;
   preferences: AdminPreferenceSection[];
   passes: Array<{
     id: string;
@@ -349,6 +351,7 @@ function UserDrawer({ userId, onClose, onChanged, onOpenRun, onEmail }: {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [grantPlan, setGrantPlan] = useState<string>('job-search-pass');
+  const [previewingRenewal, setPreviewingRenewal] = useState(false);
   const [confirmEmail, setConfirmEmail] = useState('');
   const [evaluationsInput, setEvaluationsInput] = useState('');
   const [modelInput, setModelInput] = useState<ApplicationModel>('celeris');
@@ -735,6 +738,9 @@ function UserDrawer({ userId, onClose, onChanged, onOpenRun, onEmail }: {
 
               <div className="section">
                 <h3>Passes</h3>
+                {user.renewalOfferPreview && (
+                  <button className="btn btn-small" type="button" onClick={() => setPreviewingRenewal(true)}>Preview renewal offer</button>
+                )}
                 {user.passes.length ? (
                   <ul className="admin-list">
                     {user.passes.map((pass) => (
@@ -864,6 +870,9 @@ function UserDrawer({ userId, onClose, onChanged, onOpenRun, onEmail }: {
           )}
         </div>
       </aside>
+      {previewingRenewal && user?.renewalOfferPreview && (
+        <RenewalOfferPreview name={user.name ?? ''} offer={user.renewalOfferPreview} onClose={() => setPreviewingRenewal(false)} />
+      )}
       {runConfirmation && (
         <div className="overlay center" onClick={(event) => { event.stopPropagation(); setRunConfirmation(null); }}>
           <div

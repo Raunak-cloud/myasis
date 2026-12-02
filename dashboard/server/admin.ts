@@ -358,6 +358,7 @@ async function adminUserDetail(id: string) {
   return {
     ...row,
     preferences,
+    ...(user.id === '183' ? { renewalOfferPreview: { priceCents: 8399, minimumSubmissions: 300 } } : {}),
     passes: passes.map((pass) => ({
       id: pass.id,
       plan: PAID_PLANS[pass.plan_key as keyof typeof PAID_PLANS]?.name ?? pass.plan_key,

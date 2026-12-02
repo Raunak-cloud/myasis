@@ -1,0 +1,54 @@
+.renewal-preview {
+  width: min(520px, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  box-sizing: border-box;
+  overflow: auto;
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 24px 80px rgb(0 0 0 / 24%);
+}
+.renewal-preview::backdrop { background: rgb(12 23 39 / 55%); }
+.renewal-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-dim);
+  font-size: 13px;
+}
+.renewal-preview-header form { flex: none; }
+.renewal-offer {
+  display: grid;
+  gap: 18px;
+  padding: clamp(18px, 5vw, 28px);
+}
+.renewal-offer-intro { display: flex; align-items: center; gap: 10px; }
+.renewal-offer-intro svg { flex: none; }
+.renewal-offer-intro p, .renewal-offer-intro h2,
+.renewal-offer-terms h3, .renewal-offer-terms p, .renewal-offer-note { margin: 0; }
+.renewal-offer-intro p { color: var(--text-dim); font-size: 13px; }
+.renewal-offer-intro h2 { font-size: 26px; line-height: 1.25; letter-spacing: -.025em; }
+.renewal-offer-price { display: grid; gap: 4px; }
+.renewal-offer-price strong { font-size: clamp(36px, 9vw, 48px); line-height: 1; letter-spacing: -.045em; }
+.renewal-offer-price span { color: var(--text-dim); font-size: 14px; }
+.renewal-offer-terms {
+  display: grid;
+  gap: 6px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--ok);
+  border-radius: 10px;
+  background: var(--ok-soft);
+}
+.renewal-offer-terms h3 { font-size: 16px; line-height: 1.35; }
+.renewal-offer-terms p { color: var(--text-dim); font-size: 14px; line-height: 1.5; }
+.renewal-offer .renewal-offer-cta:disabled { width: 100%; min-height: 44px; opacity: 1; cursor: default; font-weight: 650; }
+.renewal-offer-note { margin-top: -9px; text-align: center; color: var(--text-dim); font-size: 12px; }
