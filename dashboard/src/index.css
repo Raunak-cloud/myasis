@@ -2277,8 +2277,6 @@ button.apply-stat > span > span { flex: none; color: var(--text-faint); }
   .run-dashboard .run-mode-controls > .chips { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
   .run-dashboard .run-mode-controls .chip { min-height: 44px; padding: 8px 12px; }
   .run-dashboard .run-admin-mode-control { justify-content: space-between; min-height: 36px; }
-  .run-dashboard .run-application-model { margin-top: 0; }
-  .run-dashboard .run-application-model select { width: 100%; }
   .run-dashboard .hr-outreach-preference label { align-items: center; min-height: 28px; }
   .run-dashboard .hr-outreach-preference input { width: 18px; height: 18px; margin: 0; flex: none; }
   .run-dashboard input:not([type='checkbox']), .run-dashboard select, .run-dashboard textarea { font-size: 16px; }
