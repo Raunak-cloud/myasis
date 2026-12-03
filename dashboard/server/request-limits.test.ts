@@ -40,6 +40,7 @@ test('actual API middleware verifies identities, reuses authentication and separ
  const compiled=ts.transpileModule(body,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2023}}).outputText;
  let time=0,authCalls=0,checkoutCalls=0;
  const deps={limitRequest:createRequestLimiter(()=>time),requestLimitPolicy,
+  isAdminEmail:()=>false,plainReason:(message:string)=>message,
   currentUser:async(cookie:string)=>{authCalls++;return cookie==='myasis_session=valid-a'?{id:'owner-a',email:'a@fixture.invalid'}:cookie==='myasis_session=valid-b'?{id:'owner-b',email:'b@fixture.invalid'}:null;},
   hasSessionCookie:(req:any)=>/myasis_session=/.test(req.headers.cookie??''),requesterAddress:(req:any)=>req.socket.remoteAddress,
   handleFormsRequest:async()=>false,allowedOrigin:()=>null,crossSite:(req:any)=>req.headers['sec-fetch-site']==='cross-site',DEFAULT_BODY_LIMIT:262144,UPLOAD_BODY_LIMIT:12582912,
