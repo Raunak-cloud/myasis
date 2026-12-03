@@ -7,6 +7,12 @@ export interface RenewalOffer {
   priceCents: number;
   minimumSubmissions: number;
   durationDays: number;
+  redeemBefore?: string;
+}
+
+const offerDate = new Intl.DateTimeFormat('en-AU', { day: 'numeric', month: 'long', timeZone: 'Australia/Sydney' });
+export function renewalLastDay(offer: RenewalOffer): string | undefined {
+  if (offer.redeemBefore) return offerDate.format(Date.parse(offer.redeemBefore) - 1);
 }
 
 export type PersonalRenewal = { accountId: string; offer: RenewalOffer } & (

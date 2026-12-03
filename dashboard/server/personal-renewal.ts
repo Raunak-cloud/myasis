@@ -4,22 +4,29 @@ import type { JobListing } from '../../seek-bot/src/types.js';
 import { renewalAccess, type PersonalRenewal, type RenewalApplication, type RenewalOffer } from '../src/renewal-offer.js';
 
 type Db = Pick<PoolClient, 'query'>;
+type RenewalTerms = Omit<RenewalOffer, 'redeemBefore'> & { redeem_before: Date | null };
+function renewalTerms({ priceCents, durationDays, minimumSubmissions, redeem_before }: RenewalTerms): RenewalOffer {
+  return { priceCents, durationDays, minimumSubmissions, ...(redeem_before && { redeemBefore: redeem_before.toISOString() }) };
+}
 
-export async function availableRenewal(db: Db, userId: string, lock = false): Promise<RenewalOffer | undefined> {
-  return (await db.query<RenewalOffer>(`SELECT price_cents AS "priceCents", duration_days AS "durationDays",
-    minimum_submissions AS "minimumSubmissions" FROM personal_renewal_offers
-    WHERE user_id=$1 AND declined_at IS NULL AND purchase_id IS NULL${lock ? ' FOR UPDATE' : ''}`, [userId])).rows[0];
+export async function unredeemedRenewal(db: Db, userId: string, forPayment = false): Promise<RenewalOffer | undefined> {
+  const row = (await db.query<RenewalTerms>(`SELECT price_cents AS "priceCents", duration_days AS "durationDays",
+    minimum_submissions AS "minimumSubmissions", redeem_before FROM personal_renewal_offers
+    WHERE user_id=$1 AND declined_at IS NULL AND purchase_id IS NULL
+    ${forPayment ? 'FOR UPDATE' : 'AND (redeem_before IS NULL OR redeem_before > now())'}`, [userId])).rows[0];
+  return row && renewalTerms(row);
 }
 
 export async function personalRenewal(db: Db, userId: string): Promise<PersonalRenewal | undefined> {
-  const row = (await db.query<RenewalOffer & { starts_at: Date | null; expires_at: Date | null; confirmed_count: number }>(
+  const row = (await db.query<RenewalTerms & { starts_at: Date | null; expires_at: Date | null; confirmed_count: number }>(
     `SELECT o.price_cents AS "priceCents", o.duration_days AS "durationDays", o.minimum_submissions AS "minimumSubmissions",
-        g.created_at AS starts_at, g.expires_at, o.confirmed_count
+        g.created_at AS starts_at, g.expires_at, o.confirmed_count, o.redeem_before
       FROM personal_renewal_offers o LEFT JOIN application_credit_grants g ON g.purchase_id=o.purchase_id
       WHERE o.user_id=$1 AND declined_at IS NULL
-      AND (o.purchase_id IS NULL OR (g.id IS NOT NULL AND (g.expires_at IS NULL OR g.expires_at>now())))`, [userId])).rows[0];
+      AND ((o.purchase_id IS NULL AND (o.redeem_before IS NULL OR o.redeem_before>now()))
+        OR (g.id IS NOT NULL AND (g.expires_at IS NULL OR g.expires_at>now())))`, [userId])).rows[0];
   if (!row) return;
-  const offer = { priceCents: row.priceCents, durationDays: row.durationDays, minimumSubmissions: row.minimumSubmissions };
+  const offer = renewalTerms(row);
   if (!row.starts_at) return { accountId: userId, status: 'available', offer };
   const extended = Date.now() >= row.starts_at.getTime() + offer.durationDays * 86_400_000;
   return { accountId: userId, status: extended ? 'extended' : 'active', offer, confirmedCount: row.confirmed_count,

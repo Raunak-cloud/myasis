@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { aud } from '../pricing';
-import { RENEWAL_PLAN, renewalAccess, type RenewalOffer } from '../renewal-offer';
+import { RENEWAL_PLAN, renewalAccess, renewalLastDay, type RenewalOffer } from '../renewal-offer';
 import { MascotLogo } from './MascotLogo';
 import './RenewalOfferPreview.css';
 
@@ -44,6 +44,7 @@ export function RenewalOfferPreview({ name, offer, onClose, customer }: {
   const dialog = useRef<HTMLDialogElement>(null);
   const firstName = name.trim().split(/\s+/)[0];
   const savings = RENEWAL_PLAN.priceCents - offer.priceCents;
+  const lastDay = renewalLastDay(offer);
   const [confirmDecline, setConfirmDecline] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -108,6 +109,7 @@ export function RenewalOfferPreview({ name, offer, onClose, customer }: {
             {savings > 0 && <span>Save {aud(savings)}</span>}
           </div>
           <p className="renewal-offer-payment">One payment · {offer.durationDays} days of access</p>
+          {lastDay && <p className="renewal-offer-deadline">Valid until {lastDay} · Sydney time</p>}
         </div>
         <div className="renewal-offer-body">
           <div className="renewal-offer-terms">

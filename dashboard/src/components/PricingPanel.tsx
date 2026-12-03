@@ -72,7 +72,7 @@ export function PricingPanel() {
           setStatus(body.status);
           window.dispatchEvent(new Event(BILLING_CHANGED));
           if (body.refunded) {
-            setNotice({ kind: 'warn', text: 'Your plan changed before payment completed. This payment was refunded.' });
+            setNotice({ kind: 'warn', text: 'This checkout was no longer valid when payment completed. Your payment was refunded.' });
             return;
           }
           const product = PAID_PLANS[body.planKey as PaidPlanKey];

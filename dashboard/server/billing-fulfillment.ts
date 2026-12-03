@@ -4,7 +4,7 @@ import type Stripe from 'stripe';
 import { PAID_PLANS, isPaidPlanKey, isPassPlanKey, type PaidPlanKey } from '../src/pricing.js';
 import { activeBillingPass, type CheckoutIntent } from './billing-checkouts.js';
 import { DAY_MS, type CheckoutQuote } from './billing-policy.js';
-import { availableRenewal, refreshRenewalProgress } from './personal-renewal.js';
+import { unredeemedRenewal, refreshRenewalProgress } from './personal-renewal.js';
 import { reportRedditConversion, type RedditMatchKeys } from './reddit-capi.js';
 
 export function checkoutDurationDays(planKey: PaidPlanKey, metadata: Record<string, string> | null | undefined): number {
@@ -32,10 +32,12 @@ async function refundPayment(client: PoolClient, stripe: Stripe, session: Stripe
   await client.query("UPDATE billing_checkout_intents SET state='refunded',stripe_refund_id=$2 WHERE id=$1", [intentId, refundId]);
 }
 
-export async function fulfillPayment(pool: Pool, stripe: Stripe, sessionId: string, expectedUserId?: string, redditMatch?: RedditMatchKeys): Promise<FulfillmentResult> {
+export async function fulfillPayment(pool: Pool, stripe: Stripe, sessionId: string, expectedUserId?: string,
+  redditMatch?: RedditMatchKeys, paymentEventAt?: number): Promise<FulfillmentResult> {
   const session = await stripe.checkout.sessions.retrieve(sessionId);
   if (session.mode !== 'payment' || session.subscription) throw new Error('Only one-time checkout payments are accepted.');
   if (session.payment_status !== 'paid' && !(session.payment_status === 'no_payment_required' && session.amount_total === 0)) throw new Error('Payment has not completed.');
+  const paymentObservedAt = Date.now();
   const userId = session.metadata?.userId, planKey = session.metadata?.planKey;
   if (!userId || !isPaidPlanKey(planKey)) throw new Error('Payment metadata is incomplete.');
   if (expectedUserId && expectedUserId !== userId) throw new Error('This payment belongs to another account.');
@@ -86,11 +88,24 @@ export async function fulfillPayment(pool: Pool, stripe: Stripe, sessionId: stri
             || (quote.kind === 'topup' && active.planKey === 'intensive-pass'))
         || (quote.expiresAt !== null && Date.parse(quote.expiresAt) <= now);
       if (quote.renewalOffer) {
-        const offer = await availableRenewal(client, userId, true);
+        const offer = await unredeemedRenewal(client, userId, true);
         stale ||= !offer || quote.kind !== 'purchase' || planKey !== 'intensive-pass'
           || session.amount_total !== offer.priceCents || quote.amountCents !== offer.priceCents
           || offer.durationDays !== quote.target.durationDays
           || offer.minimumSubmissions !== quote.renewalOffer.minimumSubmissions;
+        const deadline = Math.min(
+          offer?.redeemBefore ? Date.parse(offer.redeemBefore) : Infinity,
+          quote.renewalOffer.redeemBefore ? Date.parse(quote.renewalOffer.redeemBefore) : Infinity,
+        );
+        if (!stale && Number.isFinite(deadline)) {
+          // Before the deadline, retrieving a paid session proves eligibility.
+          // Afterwards only the signed Stripe event can distinguish late
+          // payment from delayed delivery of a timely confirmation.
+          if (paymentEventAt === undefined && paymentObservedAt >= deadline) {
+            throw new Error('Waiting for Stripe to confirm when this renewal was paid.');
+          }
+          stale = (paymentEventAt ?? paymentObservedAt) >= deadline;
+        }
       }
     } else {
       // Old links can still reach Stripe after deployment. Never bank a second

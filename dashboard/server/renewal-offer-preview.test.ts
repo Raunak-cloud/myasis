@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { RENEWAL_PLAN, renewalAccess, type RenewalApplication } from '../src/renewal-offer.js';
+import { RENEWAL_PLAN, renewalAccess, renewalLastDay, type RenewalApplication } from '../src/renewal-offer.js';
 import { renewalOfferPreviewFor } from './renewal-offer-preview.js';
 
 const offer = renewalOfferPreviewFor('183')!;
@@ -18,7 +18,8 @@ function applications(count: number, confirmedAt: number): RenewalApplication[] 
 }
 
 test('sets the price, 30 days and 300 confirmed submissions for the intended account only', () => {
-  assert.deepEqual(offer, { priceCents: 8399, minimumSubmissions: 300, durationDays: 30 });
+  assert.deepEqual(offer, { priceCents: 8399, minimumSubmissions: 300, durationDays: 30, redeemBefore: '2026-12-08T13:00:00.000Z' });
+  assert.equal(renewalLastDay(offer), '8 December');
   assert.equal(RENEWAL_PLAN.priceCents - offer.priceCents, 1551);
   assert.equal(renewalOfferPreviewFor('1'), undefined);
   assert.equal(renewalOfferPreviewFor('184'), undefined);

@@ -289,12 +289,14 @@ CREATE TABLE IF NOT EXISTS personal_renewal_offers (
   price_cents INTEGER NOT NULL CHECK (price_cents > 0),
   duration_days INTEGER NOT NULL CHECK (duration_days > 0),
   minimum_submissions INTEGER NOT NULL CHECK (minimum_submissions > 0),
+  redeem_before TIMESTAMPTZ,
   declined_at TIMESTAMPTZ,
   purchase_id BIGINT UNIQUE REFERENCES billing_purchases(id) ON DELETE CASCADE,
   confirmed_count INTEGER NOT NULL DEFAULT 0 CHECK (confirmed_count >= 0),
   managed_expires_at TIMESTAMPTZ,
   CHECK (declined_at IS NULL OR purchase_id IS NULL)
 );
+ALTER TABLE personal_renewal_offers ADD COLUMN IF NOT EXISTS redeem_before TIMESTAMPTZ;
 
 -- One resumable payment intent per account/mode prevents parallel tabs from
 -- opening separate payable checkouts for the same current plan state.

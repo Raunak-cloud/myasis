@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
-import type Stripe from 'stripe';
+import Stripe from 'stripe';
 import { getPool } from './db/index.js';
 import { activeBillingPass, declinePersonalRenewal, managedCheckout } from './billing-checkouts.js';
 import { fulfillPayment } from './billing-fulfillment.js';
 import { quoteCheckout, billingOffers, DAY_MS, type ActivePass } from './billing-policy.js';
-import { billingStatus } from './billing.js';
+import { billingStatus, handleStripeWebhook } from './billing.js';
 import { accountDailyApplicationLimit } from './application-daily-limit.js';
 import { consumeApplicationCredit } from './application-credits.js';
 import { insertApplicationRow, markApplicationUnconfirmed } from './db/records.js';
@@ -396,4 +396,47 @@ test('a paid callback for a different amount cannot activate the promotion', asy
   assert.equal(result.refunded, true);
   assert.equal(result.fulfilled, false);
   assert.equal((await billingStatus('29')).personalRenewal?.status, 'available');
+});
+
+test('an expired offer is hidden and a timely signed payment confirmation can arrive after expiry', async t => {
+  const keys = ['STRIPE_MODE', 'STRIPE_TEST_SECRET_KEY', 'STRIPE_TEST_WEBHOOK_SECRET'] as const;
+  const before = keys.map(key => process.env[key]);
+  t.after(() => keys.forEach((key, index) => {
+    if (before[index] === undefined) delete process.env[key]; else process.env[key] = before[index];
+  }));
+  const secret = 'whsec_renewal_fixture';
+  process.env.STRIPE_MODE = 'test';
+  process.env.STRIPE_TEST_SECRET_KEY = 'sk_test_renewal_fixture';
+  process.env.STRIPE_TEST_WEBHOOK_SECRET = secret;
+  const stripe = new Stripe('sk_test_renewal_fixture');
+  t.mock.method(Object.getPrototypeOf(stripe.checkout.sessions), 'retrieve', fake.checkout.sessions.retrieve);
+  t.mock.method(Object.getPrototypeOf(stripe.refunds), 'create', fake.refunds.create);
+  const deliver = (id: string, completedAt: number) => {
+    const payload = JSON.stringify({ id: 'evt_' + id, object: 'event', type: 'checkout.session.completed',
+      created: completedAt / 1000, data: { object: sessions.get(id) } });
+    const signature = Stripe.webhooks.generateTestHeaderString({ payload, secret });
+    return handleStripeWebhook(Buffer.from(payload), signature);
+  };
+  const deadline = Math.ceil(Date.now() / 1000) * 1000 + 2000;
+  await pool.query(`INSERT INTO personal_renewal_offers(user_id,price_cents,duration_days,minimum_submissions,redeem_before)
+    VALUES (28,8399,30,300,$1),(30,8399,30,300,$1)`, [new Date(deadline)]);
+  assert.equal((await billingStatus('28')).personalRenewal?.offer.redeemBefore, new Date(deadline).toISOString());
+  const timely = await checkout(28, 'intensive-pass', { personalRenewal: true });
+  const late = await checkout(30, 'intensive-pass', { personalRenewal: true });
+  await new Promise<void>(resolve => setTimeout(resolve, Math.max(1, deadline - Date.now() + 20)));
+  assert.equal((await billingStatus('28')).personalRenewal, undefined);
+  await assert.rejects(checkout(28, 'intensive-pass', { personalRenewal: true }), /no longer available/);
+
+  paid(timely.id);
+  await assert.rejects(fulfillPayment(pool, fake, timely.id, '28'), /Waiting for Stripe/);
+  assert.equal((await pool.query(`SELECT state FROM billing_checkout_intents WHERE stripe_checkout_session_id=$1`, [timely.id])).rows[0].state, 'open');
+  await deliver(timely.id, deadline - 1000);
+  assert.equal((await billingStatus('28')).personalRenewal?.status, 'active');
+  assert.equal((await billingStatus('28')).paid.expiresAt, null);
+
+  paid(late.id);
+  await deliver(late.id, deadline);
+  assert.equal((await billingStatus('30')).paid.hasActivePass, false);
+  assert.equal((await billingStatus('30')).personalRenewal, undefined);
+  assert.equal((await fulfillPayment(pool, fake, late.id, '30')).refunded, true);
 });

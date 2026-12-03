@@ -268,7 +268,8 @@ export async function handleStripeWebhook(rawBody: Buffer, signature: string): P
   if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
     const session = event.data.object as Stripe.Checkout.Session;
     if (session.payment_status === 'paid' || session.payment_status === 'no_payment_required') {
-      await fulfillCheckoutSession(session.id);
+      if (!Number.isSafeInteger(event.created)) throw new Error('Stripe payment event is missing a valid timestamp.');
+      await fulfillPayment(getPool(), stripe, session.id, undefined, undefined, event.created * 1000);
     } else await recordCheckoutState(session, 'processing');
   } else if (event.type === 'checkout.session.expired' || event.type === 'checkout.session.async_payment_failed') {
     const session = event.data.object as Stripe.Checkout.Session;

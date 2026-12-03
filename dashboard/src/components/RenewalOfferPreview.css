@@ -60,6 +60,7 @@
 .renewal-offer-price strong { font-size: clamp(40px, 11vw, 57px); line-height: 1; letter-spacing: -.05em; }
 .renewal-offer-price span { padding: 5px 11px; color: #0b352e; background: #a4f2d5; border-radius: 99px; font-size: 13px; font-weight: 750; }
 .renewal-offer-payment { color: #ddf1ff; font-size: 13px; }
+.renewal-offer-deadline { margin: 10px 0 0; font-size: 13px; font-weight: 650; }
 .renewal-offer-body { display: grid; gap: 11px; padding: 12px 4px 11px; }
 .renewal-offer-terms {
   padding: 11px 16px 13px;

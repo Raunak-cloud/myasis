@@ -3,7 +3,8 @@ import type { Pool, PoolClient } from 'pg';
 import type Stripe from 'stripe';
 import { PAID_PLANS, PASS_PLAN_KEYS, type PaidPlanKey } from '../src/pricing.js';
 import { BillingPolicyError, CHECKOUT_LIFETIME_SECONDS, quoteCheckout, validateQuoteTime, type ActivePass, type CheckoutQuote } from './billing-policy.js';
-import { availableRenewal } from './personal-renewal.js';
+import { unredeemedRenewal } from './personal-renewal.js';
+import { renewalLastDay } from '../src/renewal-offer.js';
 
 type Db = Pick<PoolClient, 'query'>;
 export interface CheckoutOptions { quotedAt?: unknown; sourceGrantId?: unknown; amountCents?: unknown; expiresAt?: unknown; personalRenewal?: boolean }
@@ -54,11 +55,12 @@ function priceData(quote: CheckoutQuote): Stripe.Checkout.SessionCreateParams.Li
     : plan.kind === 'pass'
       ? `${quote.planKey === 'intensive-pass' ? 'Unlimited applications' : `${quote.additionalApplications} application credits`} · ${quote.target.durationDays} days · no automatic renewal`
       : plan.description;
+  const lastDay = quote.renewalOffer && renewalLastDay(quote.renewalOffer);
   const renewalDescription = quote.renewalOffer &&
     `${quote.target.durationDays} days. If you’re below ${quote.renewalOffer.minimumSubmissions} confirmed applications, access extends until you reach that total at no extra cost. No automatic renewal.`;
   return { currency: 'aud', unit_amount: quote.amountCents, tax_behavior: 'inclusive',
     product_data: { name: quote.kind === 'upgrade' ? `Upgrade to ${plan.name}` : plan.name,
-      description: renewalDescription || description + employerDetails } };
+      description: renewalDescription ? renewalDescription + (lastDay ? ` Complete payment by the end of ${lastDay} (Sydney time).` : '') : description + employerDetails } };
 }
 
 async function withCheckoutLock<T>(pool: Pool, userId: string, mode: 'live' | 'test', action: (client: PoolClient) => Promise<T>): Promise<T> {
@@ -90,7 +92,7 @@ export async function managedCheckout(
     const quotedAt = validateQuoteTime(options.quotedAt);
     const quote = quoteCheckout(planKey, active, admin, quotedAt);
     if (options.personalRenewal) {
-      const offer = await availableRenewal(client, user.id);
+      const offer = await unredeemedRenewal(client, user.id);
       if (planKey !== 'intensive-pass' || !offer) throw new BillingPolicyError('This renewal offer is no longer available.', 410);
       if (active) throw new BillingPolicyError('Your current pass must finish before you use this renewal offer.');
       quote.renewalOffer = offer;
@@ -125,6 +127,7 @@ export async function managedCheckout(
       const same = pending.plan_key === planKey && pending.quote.sourceGrantId === quote.sourceGrantId
         && pending.quote.upgradePricingVersion === quote.upgradePricingVersion
         && pending.quote.renewalOffer?.minimumSubmissions === quote.renewalOffer?.minimumSubmissions
+        && pending.quote.renewalOffer?.redeemBefore === quote.renewalOffer?.redeemBefore
         && pending.quote.target.durationDays === quote.target.durationDays
         && pending.quote.expiresAt === quote.expiresAt && pending.quote.amountCents === quote.amountCents
         && pending.quote.additionalApplications === quote.additionalApplications
@@ -142,7 +145,12 @@ export async function managedCheckout(
       await client.query("UPDATE billing_checkout_intents SET stripe_checkout_session_id=$2,state='expired' WHERE id=$1 AND state IN ('creating','open','processing')", [pending.id, session.id]);
     }
     const id = randomUUID();
-    const expiresAt = Math.floor(Date.now() / 1000) + CHECKOUT_LIFETIME_SECONDS;
+    const now = Date.now();
+    const deadline = quote.renewalOffer?.redeemBefore;
+    if (deadline && now >= Date.parse(deadline)) throw new BillingPolicyError('This renewal offer is no longer available.', 410);
+    // New Stripe sessions need at least 30 minutes. The payment event enforces
+    // the offer deadline even when a customer opens checkout in its final minutes.
+    const expiresAt = Math.floor(now / 1000) + CHECKOUT_LIFETIME_SECONDS;
     const metadata = { userId: user.id, planKey, durationDays: String(quote.target.durationDays), checkoutIntentId: id, checkoutVersion: '1' };
     const params: Stripe.Checkout.SessionCreateParams = {
       mode: 'payment', expires_at: expiresAt, customer_creation: 'always', customer_email: user.email,
@@ -187,7 +195,7 @@ export async function declinePersonalRenewal(pool: Pool, stripeSource: () => Str
         WHERE id=$1 AND state IN ('creating','open','processing')`, [pending.id, session.id]);
     }
     const declined = await client.query(`UPDATE personal_renewal_offers SET declined_at=COALESCE(declined_at,now())
-      WHERE user_id=$1 AND purchase_id IS NULL RETURNING user_id`, [userId]);
+      WHERE user_id=$1 AND purchase_id IS NULL AND (redeem_before IS NULL OR redeem_before > now()) RETURNING user_id`, [userId]);
     if (!declined.rowCount) throw new BillingPolicyError('There’s no available renewal offer to decline.', 410);
   });
 }
