@@ -25,7 +25,7 @@ import { useRunStatus } from '../runStatus';
 import {PriorRunRepairNotice} from './PriorRunRepairNotice';
 import { fmtDateTime } from '../format';
 import { MAX_SEARCH_TERMS } from '../search-limits';
-import { activityEvents, activitySummary, formatActivityReason, runResultLabel, type LogLine } from '../activity';
+import { activityEvents, activitySummary, formatActivityReason, runResultLabel, type customerActivity, type LogLine } from '../activity';
 import './RunPanel.css';
 import { HrOutreachSettings } from './HrOutreachPanel';
 
@@ -187,6 +187,7 @@ export function RunPanel({
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [lines, setLines] = useState<LogLine[]>([]);
+  const [activity, setActivity] = useState<ReturnType<typeof customerActivity> | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [applicationMode, setApplicationMode] = useState<'auto' | 'semi-auto'>('auto');
   useEffect(() => { reviewOpen.current = confirming; }, [confirming]);
@@ -279,21 +280,21 @@ export function RunPanel({
   }, [status, onFinished]);
 
   useEffect(() => {
-    // Another account's run: the server refuses the stream outright (its
-    // console can contain that account's real name/location/search terms),
-    // so there is nothing to subscribe to until it's this account's turn.
     if (status?.isOwner === false) return;
     const es = new EventSource('/api/run/stream');
     es.onmessage = (e) => {
       const line: LogLine = JSON.parse(e.data);
       setLines((prev) => (prev.some((l) => l.seq === line.seq) ? prev : [...prev, line]));
     };
+    es.addEventListener('activity', (event) => {
+      try { setActivity(JSON.parse(event.data)); } catch { /* keep the last complete update */ }
+    });
     return () => es.close();
   }, [status?.isOwner]);
 
   useEffect(() => {
     consoleRef.current?.scrollTo({ top: consoleRef.current.scrollHeight });
-  }, [lines]);
+  }, [lines, activity]);
 
   const running = status?.running ?? false;
   async function setAutoApply(enabled: boolean) {
@@ -469,9 +470,11 @@ export function RunPanel({
     else next.add(id);
     setEdit('PLATFORMS', [...next].join(','));
   };
-  const summary = useMemo(() => activitySummary(lines), [lines]);
+  const summary = useMemo(() => activity?.summary ?? activitySummary(lines), [activity, lines]);
   const preparing = status?.applicationMode === 'semi-auto';
-  const events = useMemo(() => activityEvents(lines, Infinity, isAdmin), [lines, isAdmin]);
+  const events = useMemo(() => activity?.events ?? activityEvents(lines, Infinity, isAdmin), [activity, lines, isAdmin]);
+  const hasActivity = lines.length > 0 || events.length > 0;
+  const resultLabel = runResultLabel(status, lines, activity?.finishHint);
   /** The one thing the run is doing now, for the card above the feed. */
   const liveEvent = events.find((event) => event.live);
   const currentHeading = liveEvent?.title.startsWith('Applying') ? 'Applying now'
@@ -685,7 +688,7 @@ export function RunPanel({
       <div className="card run-controls-card">
         <div className="panel-body">
         <h2 className="run-section-title">Application settings</h2>
-        {status && !status.hasKey && !isAdmin && (
+        {status && (status.matchingAvailable ?? status.hasKey) === false && !isAdmin && (
           <div className="banner">Job matching is temporarily unavailable. Please try again later.</div>
         )}
         {status?.connectionLost && <div className="banner" role="status">Could not refresh the run status. Showing the last known result.</div>}
@@ -729,7 +732,7 @@ export function RunPanel({
         {(isAdmin || entitlements?.tier === 'intensive') && <HrOutreachSettings />}
         <div className="run-actions" ref={runBar}>
           {/* Beside the run button on a phone; the desktop layout hides it. */}
-          {(!accountSetupIncomplete || running || lines.length > 0) && <button
+          {(!accountSetupIncomplete || running || hasActivity) && <button
             type="button"
             className={`btn activity-open${running ? ' live' : ''}`}
             aria-haspopup="dialog"
@@ -941,10 +944,10 @@ export function RunPanel({
                 </span>
               ) : status?.finishedAt ? (
                 <span className="finished-label">
-                  {runResultLabel(status, lines)}
+                  {resultLabel}
                   {elapsedMs !== null && <time className="run-elapsed">{formatRunDuration(elapsedMs)}</time>}
                 </span>
-              ) : runResultLabel(status, lines)}
+              ) : resultLabel}
             </span>
           </div>
           <div className="console-actions">
@@ -953,7 +956,7 @@ export function RunPanel({
                 View live action
               </button>
             )}
-            {lines.length > 0 && !running && (
+            {hasActivity && !running && (
               <button className="btn" onClick={() => setLines([])}>Clear</button>
             )}
             {/* Only ever visible while this card is the phone's modal. */}
@@ -966,7 +969,7 @@ export function RunPanel({
         {status?.mode === 'search' && <div className="activity-shortfall" role="note">
           Search-only test. No application forms are opened or applications submitted.
         </div>}
-        {lines.length > 0 && (
+        {hasActivity && (
           <div className="activity-stats" aria-label="Run progress">
             <div><strong><CountUp value={summary.found} /></strong><span>Found</span></div>
             <div><strong><CountUp value={summary.reviewed} /></strong><span>Reviewed</span></div>
@@ -1001,7 +1004,7 @@ export function RunPanel({
         )}
 
         <div ref={consoleRef} className="activity-body">
-          {lines.length === 0 ? (
+          {!hasActivity ? (
             <div className="console-empty">
               <strong>No activity yet</strong>
               <span>{driving ? 'Start a run to follow its progress here.' : 'Scheduled run activity will appear here.'}</span>

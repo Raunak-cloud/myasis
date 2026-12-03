@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { plainReason } from '../run-messages.js';
 
 interface GmailStatus { eligible?: boolean; needed?: boolean; connected: boolean; configured: boolean; account: string | null; error?: string | null;
-  provider?: 'browser' | 'mcp'; providers?: Array<'browser' | 'mcp'>; admin?: boolean }
+  provider?: 'browser' | 'mcp' | 'google'; providers?: Array<'browser' | 'mcp'>; admin?: boolean }
 export function GmailConnect({ compact = false }: { compact?: boolean }) {
   const [status, setStatus] = useState<GmailStatus | null>(null);
   const [error, setError] = useState(() => {
     const result = new URLSearchParams(location.search);
-    return result.get('gmail') === 'error' ? result.get('gmail_error') || 'Gmail could not connect.' : '';
+    return result.get('gmail') === 'error' ? plainReason(result.get('gmail_error') || 'Gmail could not connect.') : '';
   });
   const [busy, setBusy] = useState(false);
   const requestEpoch = useRef(0);

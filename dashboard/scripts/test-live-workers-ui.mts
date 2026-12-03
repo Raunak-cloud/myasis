@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { createServer } from 'vite';
 import react from '@vitejs/plugin-react';
-import { WebSocketServer } from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
 import { streamLiveWorkers, type CdpTarget } from '../server/screencast.js';
 import { configureLiveWorkers, resetLiveWorkers, writeLiveTarget } from '../../seek-bot/src/live-workers.js';
 const { chromium } = createRequire(import.meta.url)('../../seek-bot/node_modules/patchright') as typeof import('../../seek-bot/node_modules/patchright/index.js');
@@ -51,6 +51,7 @@ server.httpServer!.on('upgrade', (req, socket, head) => {
     const send = client.send.bind(client);
     client.send = ((data: string) => { messages.push(JSON.parse(String(data))); send(data); }) as typeof client.send;
     streamLiveWorkers(client, { directory, port, quality: 82, maxWidth: 1000, intervalMs: 150,
+      diagnostics: !req.url?.includes('fixtureAudience=customer'),
       targets: async () => await fetch(`http://127.0.0.1:${port}/json/list`).then(response => response.json()) as CdpTarget[] });
   });
 });
@@ -160,6 +161,27 @@ try {
   await indeed.getByText('Picture live', { exact: true }).waitFor();
   // Late failures from a vanished stream cannot erase the other worker's view.
   assert.equal(attachedTo('indeed'), ids[1]);
+  writeLiveTarget(directory, 'indeed', { targetId: ids[1], activity: { phase: 'applying', detail: 'OpenRouter at 10.0.0.1' } });
+  const customer = new WebSocket(origin.replace('http:', 'ws:') + '/ws/screencast?fixtureAudience=customer');
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('Customer stream did not display a frame')), 10_000);
+      customer.on('message', raw => {
+        const update = JSON.parse(String(raw));
+        if (update.type === 'attached') {
+          assert.equal(update.hasPage, true);
+          assert.equal(update.target, undefined);
+        }
+        if (update.type === 'activity') assert.doesNotMatch(String(raw), /OpenRouter|10\.0\.0\.1/);
+        if (update.type === 'frame') {
+          assert.equal(update.metadata, undefined);
+          clearTimeout(timeout);
+          resolve();
+        }
+      });
+      customer.once('error', error => { clearTimeout(timeout); reject(error); });
+    });
+  } finally { customer.close(); }
   assert.deepEqual(errors, []);
   await viewerContext.close();
   console.log('PASS: simultaneous independent review pictures and phases, waiting/cooldown clearing, application isolation, desktop/mobile layout, native employer popups and cleanup; synthetic pages only');

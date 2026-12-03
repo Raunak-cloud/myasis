@@ -1,6 +1,8 @@
 import { WebSocket, WebSocketServer } from 'ws';
 import { upgradeOriginAllowed } from './http-guards.js';
 import { currentUser } from './auth.js';
+import { isAdmin } from './admin-access.js';
+import { plainReason } from '../src/run-messages.js';
 import { readEnv, runner } from './runner.js';
 import { userDir } from './userdata.js';
 import { readLiveWorkers, readLiveTarget, type LiveWorkerId } from '../../seek-bot/src/live-workers.js';
@@ -45,6 +47,7 @@ async function listTargets(port?: number): Promise<CdpTarget[]> {
 }
 
 type Pending = (msg: any) => void;
+const hasVisiblePage = (url: string | undefined) => Boolean(url && /^https?:\/\//i.test(url));
 
 /**
  * One viewer session: a socket to the browser tab and a socket to the dashboard,
@@ -65,11 +68,13 @@ class Session {
   private client: WebSocket;
   private targetWsUrl: string;
   private workerId: LiveWorkerId;
+  private diagnostics: boolean;
 
-  constructor(client: WebSocket, targetWsUrl: string, workerId: LiveWorkerId) {
+  constructor(client: WebSocket, targetWsUrl: string, workerId: LiveWorkerId, diagnostics: boolean) {
     this.client = client;
     this.targetWsUrl = targetWsUrl;
     this.workerId = workerId;
+    this.diagnostics = diagnostics;
   }
 
   private send(method: string, params: Record<string, unknown> = {}): Promise<any> {
@@ -137,14 +142,15 @@ class Session {
         // Must ack or Chrome stops sending frames.
         this.send('Page.screencastFrameAck', { sessionId });
         this.lastFrameAt = Date.now();
-        this.safeSend({ type: 'frame', data, metadata });
+        this.safeSend({ type: 'frame', data, ...(this.diagnostics ? { metadata } : {}) });
       } else if (msg.method === 'Page.frameNavigated' && !msg.params?.frame?.parentId) {
-        this.safeSend({ type: 'navigated', url: msg.params.frame.url });
+        const url = msg.params.frame.url;
+        this.safeSend({ type: 'navigated', hasPage: hasVisiblePage(url), ...(this.diagnostics ? { url } : {}) });
       }
     });
 
     this.cdp.on('close', () => { this.disconnected = true; this.safeSend({ type: 'detached' }); });
-    this.cdp.on('error', (e) => { this.disconnected = true; this.safeSend({ type: 'error', message: e.message }); });
+    this.cdp.on('error', (e) => { this.disconnected = true; this.safeSend({ type: 'error', ...(this.diagnostics ? { message: e.message } : {}) }); });
   }
 
   /** One-off screenshot pushed as a frame, for static pages. */
@@ -154,13 +160,13 @@ class Session {
     // after the three-second heartbeat replaced it.
     const shot = await this.send('Page.captureScreenshot', { format: 'jpeg', quality: this.frameQuality });
     if (!shot?.data) return;
-    const m = await this.send('Page.getLayoutMetrics', {});
+    const m = this.diagnostics ? await this.send('Page.getLayoutMetrics', {}) : null;
     const vp = m?.cssLayoutViewport ?? m?.layoutViewport;
     this.lastFrameAt = Date.now();
     this.safeSend({
       type: 'frame',
       data: shot.data,
-      metadata: { deviceWidth: vp?.clientWidth ?? 1280, deviceHeight: vp?.clientHeight ?? 720 },
+      ...(this.diagnostics ? { metadata: { deviceWidth: vp?.clientWidth ?? 1280, deviceHeight: vp?.clientHeight ?? 720 } } : {}),
     });
   }
 
@@ -203,6 +209,7 @@ export function attachScreencast(server: { on: (ev: string, cb: (...a: any[]) =>
       }
       req.runBrowserPort = port;
       req.runUserId = user.id;
+      req.runDiagnostics = isAdmin(user.email);
       wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
     }).catch(() => {
       socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
@@ -218,6 +225,7 @@ export function attachScreencast(server: { on: (ev: string, cb: (...a: any[]) =>
     };
     streamLiveWorkers(client, {
       directory: userDir(String(req.runUserId)), port: Number(req.runBrowserPort),
+      diagnostics: req.runDiagnostics === true,
       quality: bounded('quality', 82, 30, 90), maxWidth: bounded('width', 1440, 800, 1600),
     });
   });
@@ -238,6 +246,7 @@ export function streamLiveWorkers(client: WebSocket, options: {
   directory: string; port: number; quality: number; maxWidth: number;
   targets?: (port: number) => Promise<CdpTarget[]>;
   intervalMs?: number;
+  diagnostics?: boolean;
 }): void {
   const streams = new Map<LiveWorkerId, WorkerStream>();
   let roster = '', disposed = false, switching = false;
@@ -282,7 +291,8 @@ export function streamLiveWorkers(client: WebSocket, options: {
         const activity = named?.activity;
         const activityKey = JSON.stringify(activity ?? null);
         if (activityKey !== stream.activityKey) {
-          emit({ type: 'activity', activity: activity ?? null });
+          emit({ type: 'activity', activity: !activity || options.diagnostics ? activity ?? null
+            : { phase: activity.phase, detail: activity.detail ? plainReason(activity.detail) : undefined } });
           stream.activityKey = activityKey;
         }
         if (named?.finished || activity?.phase === 'finished') { await waiting('finished', true); return; }
@@ -298,8 +308,9 @@ export function streamLiveWorkers(client: WebSocket, options: {
           await stop(stream);
           if (disposed) return;
           stream.current = active; stream.state = 'local';
-          emit({ type: 'attached', target: { id: active.id, url: active.url, title: active.title } });
-          stream.session = new Session(client, active.webSocketDebuggerUrl!, worker.id);
+          emit({ type: 'attached', hasPage: hasVisiblePage(active.url),
+            ...(options.diagnostics ? { target: { id: active.id, url: active.url, title: active.title } } : {}) });
+          stream.session = new Session(client, active.webSocketDebuggerUrl!, worker.id, options.diagnostics === true);
           await stream.session.start(options.quality, options.maxWidth);
         }
       }));

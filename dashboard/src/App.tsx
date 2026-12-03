@@ -175,24 +175,32 @@ export default function App() {
     if (!authLoading && !user) initRedditPixel();
   }, [authLoading, user]);
 
+  const loadRevision = useRef(0);
   const load = useCallback(async () => {
+    const revision = ++loadRevision.current;
+    const current = () => revision === loadRevision.current;
     const [, , lastRun, todayStats, prepared] = await Promise.all([
       fetch('/api/applications').then(async response => {
         if (!response.ok) throw new Error();
         const data = await response.json();
         if (!Array.isArray(data)) throw new Error();
-        setApps(data); setAppsError(null);
-      }).catch(() => setAppsError('Could not load your applications. Please try again.')).finally(() => setAppsLoading(false)),
+        if (current()) { setApps(data); setAppsError(null); }
+      }).catch(() => {
+        if (current()) setAppsError('Could not load your applications. Please try again.');
+      }).finally(() => { if (current()) setAppsLoading(false); }),
       fetch('/api/attention').then(async response => {
         if (!response.ok) throw new Error();
         const data = await response.json();
         if (!Array.isArray(data)) throw new Error();
-        setAttention(data); setAttentionError(null);
-      }).catch(() => setAttentionError('Could not check which jobs need your attention. Please try again.')).finally(() => setAttentionLoading(false)),
+        if (current()) { setAttention(data); setAttentionError(null); }
+      }).catch(() => {
+        if (current()) setAttentionError('Could not check which jobs need your attention. Please try again.');
+      }).finally(() => { if (current()) setAttentionLoading(false); }),
       fetch('/api/run/last').then((response) => response.json()).catch(() => ({ startedAt: null })),
       fetch('/api/today').then((response) => response.ok ? response.json() : null).catch(() => null),
       fetch('/api/application-reviews').then((response) => response.ok ? response.json() : null).catch(() => null),
     ]);
+    if (!current()) return;
     if (Array.isArray(prepared?.applications)) {
       setPreparedCount(prepared.applications.filter((item: { status: string; operator_hold?: unknown }) => item.status === 'ready' && !item.operator_hold).length);
     }
@@ -208,9 +216,11 @@ export default function App() {
     setApps([]); setAttention([]); setPreparedCount(0);
     setAppsLoading(true); setAttentionLoading(true);
     setAppsError(null); setAttentionError(null); setTodayAvailable(false);
+    setLastRunAt(null);
   }
   useEffect(() => {
     if (user?.id) void (async () => { await load(); })();
+    return () => { loadRevision.current++; };
   }, [load, user?.id]);
 
   useEffect(() => {

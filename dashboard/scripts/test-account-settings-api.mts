@@ -62,6 +62,61 @@ try {
     assert.equal(saved.settings.KEYWORDS,cappedTerms);
     assert.equal((await client.query("SELECT value FROM settings WHERE user_id=$1 AND key='KEYWORDS'",[id])).rows[0].value,cappedTerms,'API saves cannot persist a fourth title');
   }
+  const technical = {
+    APPLICATION_AI_MODEL: 'minimax', APPLICATION_AGENT_MODE: 'agent-only',
+    ADMIN_PROXY_URL: 'socks5://fixture-user:fixture-secret@proxy.example.test:1080',
+    ADMIN_HOME_ROUTE_PORT: '12345', GMAIL_BROWSER_CONSENT: 'private@example.test',
+    FUTURE_INTERNAL_SETTING: 'future-fixture-secret',
+  };
+  for (const id of [owner, peer]) {
+    for (const [key, value] of Object.entries(technical)) {
+      await client.query('INSERT INTO settings(user_id,key,value) VALUES($1,$2,$3)', [id, key, value]);
+    }
+  }
+  for (const cookie of ['owner-token','peer-token']) {
+    const values = [
+      await (await request('/api/settings', 'GET', undefined, cookie)).json(),
+      (await (await request('/api/settings', 'POST', {updates:{}}, cookie)).json()).settings,
+    ];
+    for (const view of values) {
+      assert.equal(view.APPLICATION_AI_MODEL, cookie === 'owner-token' ? 'minimax' : undefined);
+      assert.equal(view.APPLICATION_AGENT_MODE, cookie === 'owner-token' ? 'agent-only' : undefined);
+      for (const key of ['ADMIN_PROXY_URL','ADMIN_HOME_ROUTE_PORT','GMAIL_BROWSER_CONSENT','FUTURE_INTERNAL_SETTING']) assert.ok(!(key in view));
+      assert.equal(view.KEYWORDS, cappedTerms);
+    }
+  }
+  for (const path of ['/api/log','/api/trace','/api/knowledge/context','/api/admin/users']) {
+    assert.equal((await request(path, 'GET', undefined, 'peer-token')).status,403);
+  }
+  assert.equal((await request('/assets/AdminPanel-fixture.js','GET',undefined,'peer-token')).status,403);
+  assert.equal((await request('/assets/AdminPanel-fixture.js','GET',undefined,'')).status,403);
+  assert.equal((await request('/assets/AdminPanel-fixture.js','GET',undefined,'owner-token')).status,404,
+    'only operators reach the static file handler');
+  assert.equal((await request('/api/log')).status,200);
+  const originalBacklog = runner.backlog;
+  const ts = new Date().toISOString();
+  runner.backlog = id => id === peer || id === owner ? [
+    {seq:1,ts,stream:'out',text:'▶ starting live run'},
+    {seq:2,ts,stream:'out',text:'→ Applying: Analyst @ Fixture employer'},
+    {seq:3,ts,stream:'err',text:'✗ error: OpenRouter fixture-error-token'},
+    {seq:4,ts,stream:'sys',text:'APPLICATION_AI_MODEL=minimax ADMIN_PROXY_URL=socks5://fixture-secret'},
+  ] : [];
+  const readActivity = async (cookie: string) => {
+    const response = await request('/api/run/stream','GET',undefined,cookie);
+    assert.equal(response.status,200);
+    const reader = response.body!.getReader();
+    const {value} = await reader.read();
+    await reader.cancel();
+    return new TextDecoder().decode(value);
+  };
+  try {
+    const customer = await readActivity('peer-token');
+    assert.match(customer,/event: activity/);
+    assert.match(customer,/Analyst/);
+    assert.doesNotMatch(customer,/minimax|OpenRouter|fixture-(?:secret|error-token)|\x22stream\x22:\x22err\x22/);
+    assert.match(await readActivity('owner-token'),/starting live run/);
+  } finally { runner.backlog = originalBacklog; }
+  await client.query('DELETE FROM settings WHERE user_id IN ($1,$2) AND key=ANY($3)', [owner, peer, Object.keys(technical)]);
   for (const plan of ['job-search-pass', 'intensive-pass']) {
     const purchase = (await client.query(`INSERT INTO billing_purchases(user_id,stripe_checkout_session_id,plan_key,applications_granted,amount_paid)
       VALUES($1,$2,$3,1,1) RETURNING id`, [peer, `fixture-threshold-${plan}`, plan])).rows[0].id;

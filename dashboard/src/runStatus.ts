@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { DASHBOARD_ACCOUNT_CHANGED } from './dashboard-requests.js';
 
 /**
  * The state of this account's run, polled once for the whole page.
@@ -24,7 +25,8 @@ interface RunStatus {
   exitCode: number | null;
   applied: number;
   prepared: number;
-  hasKey: boolean;
+  hasKey?: boolean;
+  matchingAvailable?: boolean;
   /** false when a run is active but belongs to a different account — the server withholds every other field then. */
   isOwner: boolean;
   connectionLost?: boolean;
@@ -37,23 +39,33 @@ const subscribers = new Set<() => void>();
 let timer: number | null = null;
 /** The last answer, handed to a new subscriber so it need not wait for the next tick. */
 let latest: RunStatus | null = null;
+let accountRevision = 0;
 
 async function poll(): Promise<void> {
+  const revision = accountRevision;
   try {
     const response = await fetch('/api/run/status');
     if (!response.ok) throw new Error('Status unavailable');
     const status = (await response.json()) as RunStatus;
+    if (revision !== accountRevision) return;
     if (typeof status.running !== 'boolean') throw new Error('Status unavailable');
     latest = status;
     for (const notify of subscribers) notify();
   } catch {
     // The server may be restarting; the next tick will pick it up.
-    if (latest) {
+    if (latest && revision === accountRevision) {
       latest = { ...latest, connectionLost: true };
       for (const notify of subscribers) notify();
     }
   }
 }
+
+if (typeof window !== 'undefined') window.addEventListener(DASHBOARD_ACCOUNT_CHANGED, () => {
+  accountRevision++;
+  latest = null;
+  for (const notify of subscribers) notify();
+  if (timer !== null) void poll();
+});
 
 function subscribe(notify: () => void) {
   subscribers.add(notify);

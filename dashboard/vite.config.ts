@@ -7,13 +7,16 @@ import { resolve } from 'node:path';
 import { userChromeDir, userDir } from './server/userdata.js';
 import { runner, readEnv, readEnvSafe, isRunMode, type RunMode } from './server/runner.js';
 import { writeConsole } from './server/live-console.js';
+import { customerActivity } from './src/activity.js';
+import { plainReason } from './src/run-messages.js';
+import { visibleRunSettings, customerPreparedApplication, customerPreparedReview, customerSigninSession, customerEmailHistory, customerApplicationActions, listingLink } from './server/customer-views.js';
 import {
   listResumes, addResume, updateResume, deleteResume,
   listKnowledge, addKnowledgeFile, addKnowledgeNote, updateKnowledge, deleteKnowledge, knowledgeStats,
   resolveStored, previewText, fullContext, MIME,
 } from './server/files.js';
 import { attachScreencast } from './server/screencast.js';
-import { loadQueue, updateQueueItem, answerForm } from './server/assist.js';
+import { loadQueue, customerQueue, updateQueueItem, answerForm } from './server/assist.js';
 import { loadAttention, dismissAllAttention, candidateAttention } from './server/attention.js';
 import { loadSkipped, setVerdict } from './server/skipped.js';
 import { setupStatus } from './server/setup.js';
@@ -121,14 +124,14 @@ interface ApplicationRow {
   resume_name: string | null;
 }
 
-function rowToApplication(a: ApplicationRow) {
+function rowToApplication(a: ApplicationRow, operator: boolean) {
   return {
     confirmationStatus: a.confirmation_status ?? undefined,
     jobId: a.job_id,
     title: a.title,
     company: a.company,
     location: a.location,
-    url: a.url,
+    url: operator ? a.url : listingLink(a.url),
     platform: a.platform,
     score: a.score,
     salary: a.salary ?? undefined,
@@ -136,12 +139,12 @@ function rowToApplication(a: ApplicationRow) {
     ageDaysAtApply: a.age_days_at_apply ?? undefined,
     coverLetter: a.cover_letter ?? undefined,
     answers: a.answers ?? [],
-    scoreReasons: a.score_reasons ?? [],
+    scoreReasons: operator ? a.score_reasons ?? [] : undefined,
     outcome: a.outcome ?? undefined,
     appliedAt: new Date(a.applied_at).toISOString(),
     external: a.external === true,
     site: a.site ?? undefined,
-    actions: Array.isArray(a.actions) ? a.actions : [],
+    actions: Array.isArray(a.actions) ? operator ? a.actions : customerApplicationActions(a.actions) : [],
     resumeName: a.resume_name ?? undefined,
   };
 }
@@ -174,6 +177,15 @@ function dataApi(): Plugin {
   }, upgradeOriginAllowed);
   const handle = async (req: any, res: any, next: any) => {
     if (/^\/market-research(?:\/|\?|$)/.test(req.url ?? '')) return research(req, res);
+    const asset = new URL(req.url ?? '/', 'http://localhost').pathname;
+    if (/^\/assets\//.test(asset) && /^(?:AdminPanel|JobIndexView|MarketingAgent)-[\w-]+\.(?:js|css)$/.test(decodeURIComponent(asset.split('/').at(-1) ?? ''))) {
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('Vary', 'Cookie');
+      const actor = await currentUser(req.headers?.cookie);
+      if (isAdmin(actor?.email)) return next();
+      res.statusCode = 403;
+      return res.end('Not available on this account.');
+    }
     /**
      * The landing page is baked into the built HTML for crawlers. Someone
      * arriving with a session is about to see the app, and would otherwise
@@ -210,7 +222,11 @@ function dataApi(): Plugin {
     }
     if (req.method === 'OPTIONS') { res.statusCode = 204; return res.end(); }
 
+    let operator = false;
     const send = (body: unknown, status = 200) => {
+      if (!operator && status >= 400 && body && typeof body === 'object' && 'error' in body && typeof body.error === 'string') {
+        body = { ...body, error: status >= 500 ? 'This service is temporarily unavailable. Please try again shortly.' : plainReason(body.error) };
+      }
       res.statusCode = status;
       res.setHeader('Content-Type', 'application/json');
       res.setHeader('Cache-Control', 'no-store');
@@ -248,6 +264,7 @@ function dataApi(): Plugin {
     let userPromise:ReturnType<typeof currentUser>|undefined;
     const getUser=()=>userPromise??=currentUser(req.headers?.cookie);
     const identity=hasSessionCookie(req)?await getUser():null;
+    operator = isAdminEmail(identity?.email);
     const policy=requestLimitPolicy({route,method:req.method??'GET',address:requesterAddress(req),userId:identity?.id});
     const blocked=limitRequest(policy);
     if(blocked){
@@ -410,7 +427,8 @@ function dataApi(): Plugin {
           if ((cursor !== undefined && (!/^[1-9]\d{0,18}$/.test(cursor) || BigInt(cursor) > 9223372036854775807n)) || (jobId !== undefined && (!jobId.trim() || jobId.length > 500 || !platform)) || (platform !== undefined && (!/^[a-z0-9-]{1,50}$/.test(platform) || !jobId))) return send({ error: 'Invalid email history request.' }, 400);
           const progress=await hrOutreachProgress(userId);
           if(url.searchParams.get('activity')==='1')return send({items:[],nextCursor:null,progress});
-          return send({...await listHrOutreachPage(userId, { cursor, jobId, platform }),progress});
+          const page = await listHrOutreachPage(userId, { cursor, jobId, platform });
+          return send({...page, items: operator ? page.items : page.items.map(customerEmailHistory), progress});
         });
       }
       case '/api/hr-outreach/settings': {
@@ -450,7 +468,7 @@ function dataApi(): Plugin {
                 ORDER BY applied_at DESC`,
               [userId],
             );
-            return send({ ok: true, applications: rows.map(rowToApplication) });
+            return send({ ok: true, applications: rows.map(row => rowToApplication(row, operator)) });
           }
           const rows = await query<ApplicationRow>(
             `SELECT job_id, title, company, location, url, platform, score, salary, work_arrangement,
@@ -461,7 +479,7 @@ function dataApi(): Plugin {
               ORDER BY applied_at DESC`,
             [userId],
           );
-          return send(rows.map(rowToApplication));
+          return send(rows.map(row => rowToApplication(row, operator)));
         });
       }
       case '/api/site-accounts': {
@@ -481,6 +499,7 @@ function dataApi(): Plugin {
 
       case '/api/log': {
         return withUser(async (userId) => {
+          if (!operator) return send({ error: 'Not available on this account.' }, 403);
           const rows = await query(
             `SELECT job_id AS "jobId", status, title, company, reason, url, ts
                FROM run_events WHERE user_id = $1 ORDER BY ts`,
@@ -534,14 +553,18 @@ function dataApi(): Plugin {
               await upsertSettingRow(userId, DAILY_APPLICATION_CAP_CHOSEN, '1');
               settings[DAILY_APPLICATION_CAP_CHOSEN] = '1';
             }
-            return send({ ok: true, settings: { ...settings, APPLICATION_AI_MODEL: applicationModelForAccount(settings.APPLICATION_AI_MODEL, isAdminEmail(settingsUser?.email), await assignedApplicationModel(userId)), KEYWORDS: limitSearchTerms(settings.KEYWORDS ?? ''), PLATFORMS: effectivePlatforms(settings, entitlements),
+            const visible = visibleRunSettings(settings, operator);
+            if (operator) visible.APPLICATION_AI_MODEL = applicationModelForAccount(settings.APPLICATION_AI_MODEL, true, await assignedApplicationModel(userId));
+            return send({ ok: true, settings: { ...visible, KEYWORDS: limitSearchTerms(settings.KEYWORDS ?? ''), PLATFORMS: effectivePlatforms(settings, entitlements),
               MAX_APPS_PER_DAY: String(dailyApplicationLimit(entitlements.tier === 'intensive' && settings[DAILY_APPLICATION_CAP_CHOSEN] !== '1' ? undefined : settings.MAX_APPS_PER_DAY)) } });
           }
           // What the run screen shows is what a run would use, not the raw saved value.
           const viewer = await getUser();
           const saved = await loadUserSettings(userId);
           const entitlements = await entitlementsFor(userId, viewer?.email);
-          return send({ ...saved, APPLICATION_AI_MODEL: applicationModelForAccount(saved.APPLICATION_AI_MODEL, isAdminEmail(viewer?.email), await assignedApplicationModel(userId)), KEYWORDS: limitSearchTerms(saved.KEYWORDS ?? ''), PLATFORMS: effectivePlatforms(saved, entitlements),
+          const visible = visibleRunSettings(saved, operator);
+          if (operator) visible.APPLICATION_AI_MODEL = applicationModelForAccount(saved.APPLICATION_AI_MODEL, true, await assignedApplicationModel(userId));
+          return send({ ...visible, KEYWORDS: limitSearchTerms(saved.KEYWORDS ?? ''), PLATFORMS: effectivePlatforms(saved, entitlements),
             MAX_APPS_PER_DAY: String(dailyApplicationLimit(entitlements.tier === 'intensive' && saved[DAILY_APPLICATION_CAP_CHOSEN] !== '1' ? undefined : saved.MAX_APPS_PER_DAY)) });
         });
       }
@@ -644,7 +667,7 @@ function dataApi(): Plugin {
         return withUser(async (userId) => {
           // Why an exit is failing is the operator's to act on, not the account's.
           const { exitProblem: _operatorOnly, ...status } = await routeStatus(userId);
-          return send(status);
+          return send(operator ? status : { ...status, exitAddress: null });
         });
       }
 
@@ -671,7 +694,7 @@ function dataApi(): Plugin {
               ...(setup.filled.length ? { autofilled: setup.filled } : {}),
               ...(setup.terms.length ? { terms: setup.terms } : {}),
               ...(setup.city ? { city: setup.city } : {}),
-              ...(setup.error ? { autofillError: setup.error } : {}),
+              ...(setup.error ? { autofillError: operator ? setup.error : plainReason(setup.error) } : {}),
             });
           }
           if (req.method === 'PATCH') {
@@ -745,8 +768,8 @@ function dataApi(): Plugin {
       }
 
       case '/api/knowledge/context':
-        // Exactly what gets handed to the model.
         return withUser(async (userId) => {
+          if (!operator) return send({ error: 'Not available on this account.' }, 403);
           const r = await fullContext(userId);
           return send(r, r.ok ? 200 : 500);
         });
@@ -779,7 +802,7 @@ function dataApi(): Plugin {
               expiresAt: typeof body?.resumeUntil === 'number' ? body.resumeUntil : undefined });
             if (!result.ok) return send({ error: result.error }, 409);
             if (target === 'gmail') await allowBrowserGmail(userId);
-            return send({ ok: true, supported: true, session: result.session });
+            return send({ ok: true, supported: true, session: operator ? result.session : customerSigninSession(result.session) });
           }
           if (req.method === 'DELETE') {
             const target = sessionFor(userId)?.target;
@@ -838,9 +861,10 @@ function dataApi(): Plugin {
             }
             void verification;
           }
+          const session = sessionFor(userId);
           return send({
             supported: signinSupported(),
-            session: sessionFor(userId),
+            session: operator ? session : customerSigninSession(session),
             seek,
             indeed,
             jora, joraChecking: seekCheckInProgress(userId, 'jora'),
@@ -877,9 +901,11 @@ function dataApi(): Plugin {
         return withUser(async (userId) => {
           if (req.method === 'PATCH') {
             const b = await readBody();
-            return send({ ok: true, queue: updateQueueItem(userId, b.jobId, b.patch ?? {}) });
+            const queue = updateQueueItem(userId, b.jobId, b.patch ?? {});
+            return send({ ok: true, queue: operator ? queue : customerQueue(queue) });
           }
-          return send(loadQueue(userId));
+          const queue = loadQueue(userId);
+          return send(operator ? queue : customerQueue(queue));
         });
       }
 
@@ -932,7 +958,7 @@ function dataApi(): Plugin {
           } catch (reason) { error = reason instanceof GmailServiceError || reason instanceof GmailConnectionError ? reason.message : 'Gmail connection could not complete. Retry from Setup.'; }
           res.statusCode = 302;
           res.setHeader('Set-Cookie', clearGmailCookie());
-          res.setHeader('Location', '/?tab=setup&gmail=' + (error ? 'error&gmail_error=' + encodeURIComponent(error.slice(0, 250)) : 'connected'));
+          res.setHeader('Location', '/?tab=setup&gmail=' + (error ? 'error&gmail_error=' + encodeURIComponent((operator ? error : plainReason(error)).slice(0, 250)) : 'connected'));
           return res.end();
         })();
         return handleGoogleCallback(url.searchParams.get('code'), url.searchParams.get('state'), req.headers?.cookie).then(
@@ -941,7 +967,7 @@ function dataApi(): Plugin {
               // Send the reason back to the app rather than a bare JSON error.
               res.statusCode = 302;
               res.setHeader('Set-Cookie', clearOauthCookie());
-              res.setHeader('Location', '/?auth_error=' + encodeURIComponent(r.error ?? 'failed'));
+              res.setHeader('Location', '/?auth_error=' + encodeURIComponent(plainReason(r.error ?? 'failed')));
               return res.end();
             }
             void pruneSessions();
@@ -1104,7 +1130,13 @@ function dataApi(): Plugin {
             } catch (error) { return send({ error: error instanceof GmailServiceError ? error.message : 'Gmail could not connect. Try again shortly.' }, 503); }
           }
           if (url.pathname !== '/api/gmail/status' || req.method !== 'GET') return send({ error: 'Method not allowed.' }, 405);
-          return send({ ...await gmailAccess(userId), eligible, needed: eligible });
+          const access = await gmailAccess(userId);
+          return send(operator ? { ...access, eligible, needed: eligible } : {
+            eligible, needed: eligible, connected: access.connected, configured: access.configured,
+            account: access.account, provider: access.provider === 'browser' ? 'browser' : 'google',
+            error: access.error?.includes('but this browser is signed in as')
+              ? 'Connect the Gmail address saved in your application profile.' : access.error ? plainReason(access.error) : null,
+          });
         });
 
       case '/api/answers': {
@@ -1166,7 +1198,9 @@ function dataApi(): Plugin {
         return withUser(async (userId) => {
           const selected = 'CELERIS_API_KEY';
           const hasKey = Boolean((process.env[selected] ?? readEnvSafe()[selected])?.trim());
-          return send({ ...runner.stateFor(userId), hasKey, isOwner: true });
+          const { ownerUserId, exitCode, ...state } = runner.stateFor(userId);
+          return send({ ...state, isOwner: true, ...(operator ? { hasKey, exitCode }
+            : { matchingAvailable: hasKey, exitCode: exitCode === null || exitCode === 0 ? exitCode : 1 }) });
         });
       }
       case '/api/bonus-runs': {
@@ -1209,7 +1243,11 @@ function dataApi(): Plugin {
 
       case '/api/auto-schedule': {
         if (req.method !== 'GET') return send({ error: 'GET required' }, 405);
-        return withUser(async (userId) => send(await autoScheduleFor(userId)));
+        return withUser(async (userId) => {
+          const schedule = await autoScheduleFor(userId);
+          if (!operator && schedule.lastError) schedule.lastError.message = plainReason(schedule.lastError.message);
+          return send(schedule);
+        });
       }
 
       case '/api/today': {
@@ -1302,7 +1340,8 @@ function dataApi(): Plugin {
             // uncertain sends never become a fresh automatic retry.
             await recoverApplicationReviews(userId);
           }
-          return send({ applications: await listApplicationReviews(userId), serverNow: new Date().toISOString() });
+          const reviews = await listApplicationReviews(userId);
+          return send({ applications: operator ? reviews : reviews.map(customerPreparedReview), serverNow: new Date().toISOString() });
         });
       }
 
@@ -1316,7 +1355,7 @@ function dataApi(): Plugin {
           if (runner.inUse(userId)) return send({ error: 'Wait for the current run to finish before editing this application.' }, 409);
           try {
             const application = await editApplicationCoverLetter(userId, selection, body?.coverLetter);
-            return send({ ok: true, application });
+            return send({ ok: true, application: operator ? application : customerPreparedApplication(application) });
           } catch (error) { return send({ error: (error as Error).message }, 409); }
         });
       }
@@ -1361,23 +1400,28 @@ function dataApi(): Plugin {
       case '/api/run/stream': {
         return getUser().then((user) => {
           if (!user) return send({ error: 'Sign in required.' }, 401);
-          // The live console can contain an account's real name, suburb and
-          // search terms (see main.ts's own startup logging), so the stream
-          // is scoped to this account's own run and cannot reach another's.
-          // Server-sent events: live console without polling.
           res.writeHead(200, {
             'Content-Type': 'text/event-stream',
-            'Cache-Control': 'no-cache',
+            'Cache-Control': 'no-store',
             Connection: 'keep-alive',
           });
-          const since = Number(url.searchParams.get('since') ?? 0);
-          for (const line of runner.backlog(user.id, since)) {
-            writeConsole(res, `data: ${JSON.stringify(line)}\n\n`);
-          }
-          const unsub = runner.subscribe(user.id, (line) => writeConsole(res, `data: ${JSON.stringify(line)}\n\n`));
+          let refresh: ReturnType<typeof setTimeout> | undefined;
+          const publishActivity = () => {
+            refresh = undefined;
+            writeConsole(res, `event: activity\ndata: ${JSON.stringify(customerActivity(runner.backlog(user.id)))}\n\n`);
+          };
+          const sendLine = (line: unknown) => writeConsole(res, `data: ${JSON.stringify(line)}\n\n`);
+          if (operator) {
+            for (const line of runner.backlog(user.id, Number(url.searchParams.get('since') ?? 0))) sendLine(line);
+          } else publishActivity();
+          const unsub = runner.subscribe(user.id, line => {
+            if (operator) sendLine(line);
+            else refresh ??= setTimeout(publishActivity, 500);
+          });
           const ping = setInterval(() => writeConsole(res, ': ping\n\n'), 25_000);
           res.on('close', () => {
             clearInterval(ping);
+            clearTimeout(refresh);
             unsub();
           });
         });

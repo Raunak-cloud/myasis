@@ -1,4 +1,4 @@
-import { plainReason } from './run-messages.ts';
+import { hasPrivateRunDetails, plainReason } from './run-messages.ts';
 
 export interface LogLine {
   seq: number;
@@ -7,15 +7,20 @@ export interface LogLine {
   text: string;
 }
 
-export function runResultLabel(status: { running: boolean; finishedAt: string | null; exitCode: number | null; connectionLost?: boolean } | null, lines: LogLine[] = []): string {
+function runFinishHint(lines: LogLine[]) {
+  if (lines.some(line => /stop requested/i.test(line.text))) return 'Stopped';
+  if (lines.some(line => /✗\s+(?:unexpected )?error:|Submission not confirmed:|^Fatal:|time limit; stopping the worker/i.test(line.text))) return 'Finished with issues';
+  if (lines.some(line => /time limit; finishing current applications before exiting/i.test(line.text))) return 'Finished at time limit';
+  return null;
+}
+
+export function runResultLabel(status: { running: boolean; finishedAt: string | null; exitCode: number | null; connectionLost?: boolean } | null, lines: LogLine[] = [], hint = runFinishHint(lines)): string {
   if (!status || status.connectionLost) return 'Checking status';
   if (status.running) return 'In progress';
   if (!status.finishedAt) return 'Ready';
-  if (lines.some(line => /stop requested/i.test(line.text))) return 'Stopped';
+  if (hint === 'Stopped') return hint;
   if (status.exitCode !== 0) return 'Stopped early';
-  if (lines.some(line => /✗\s+(?:unexpected )?error:|Submission not confirmed:|^Fatal:|time limit; stopping the worker/i.test(line.text))) return 'Finished with issues';
-  if (lines.some(line => /time limit; finishing current applications before exiting/i.test(line.text))) return 'Finished at time limit';
-  return 'Finished';
+  return hint ?? 'Finished';
 }
 
 type ActivityTone = 'done' | 'neutral' | 'warn' | 'bad';
@@ -44,8 +49,7 @@ function lastMatch(lines: LogLine[], pattern: RegExp): RegExpMatchArray | null {
 
 const cardRejection = /^\s*✗\s+.+\(from the search result(?:; not opened)?\)$/;
 
-export function activitySummary(lines: LogLine[]) {
-  const originalLines = lines;
+export function activitySummary(lines: LogLine[], events = activityEvents(lines, Infinity)) {
   lines = lines.map(line => ({ ...line, text: line.text.replace(/^\[worker:[a-z]+\] /, '') }));
   const found = Number(lastMatch(lines, /(\d+) unique listings discovered/i)?.[1] ?? 0);
   const restored = lines.filter((line) => /^\s*Review slot restored:/.test(line.text)).length;
@@ -63,8 +67,18 @@ export function activitySummary(lines: LogLine[]) {
    */
   const submitted = lines.filter((line) => /✅\s*submitted/i.test(line.text)).length;
   const prepared = lines.filter((line) => /^\s*Ready for confirmation:/i.test(line.text)).length;
-  const outcomeSummary = activityEvents(originalLines, Infinity).find((event) => event.title === 'Run complete')?.detail ?? null;
+  const outcomeSummary = events.find((event) => event.title === 'Run complete')?.detail ?? null;
   return { found, reviewed, suitable, submitted, prepared, outcomeSummary, shortfall: reviewShortfall(lines, reviewed) };
+}
+
+/** Build the account view on the server. Never send log lines to customers. */
+export function customerActivity(lines: LogLine[]) {
+  const events = activityEvents(lines, Infinity).map(({ id, title, tone, outcome, detail, live }) => ({
+    id, tone, outcome, live,
+    title: hasPrivateRunDetails(title) ? 'Application update' : title,
+    detail: detail && hasPrivateRunDetails(detail) ? 'This step could not be completed. Please try again later.' : detail,
+  }));
+  return { events, summary: activitySummary(lines, events), finishHint: runFinishHint(lines) };
 }
 
 /**

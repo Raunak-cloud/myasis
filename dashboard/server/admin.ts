@@ -652,7 +652,7 @@ export async function handleAdminRequest(
     }
 
     if ((match = path.match(/^\/users\/(\d+)\/stream$/)) && method === 'GET') {
-      // The same live console the account sees, for an operator watching it.
+      // The original run console, available only inside the operator API.
       const userId = match[1];
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
       for (const line of runner.backlog(userId, 0)) writeConsole(res, `data: ${JSON.stringify(line)}\n\n`);

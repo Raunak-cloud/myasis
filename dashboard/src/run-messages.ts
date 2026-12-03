@@ -55,6 +55,11 @@ const PLAIN: Array<[RegExp, string]> = [
 /** A meter summary, wherever it sits: "21 calls · 339614 prompt (28% cached) · 3042 completion · $0.05270". */
 const METER = /\s*\(?\d+ calls · .*?\$\d+(?:\.\d+)?\)?/g;
 
+/** Diagnostics never belong in account-facing API responses or activity text. */
+export function hasPrivateRunDetails(text: string): boolean {
+  return /\b(?:Celeris|Magnus|MiniMax|MiMo|Qwen[a-z0-9.-]*|OpenRouter|Gemini|Claude|Anthropic|OpenAI|GPT(?:-[a-z0-9.]+)?|Patchright|Playwright|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|ENOENT|EACCES|Puppeteer|PostgreSQL|CapMonster)\b|\b(?:[A-Z][A-Z0-9_]+_(?:KEY|TOKEN|SECRET|PASSWORD|URL|MODEL|PORT)|run-diagnostic|Call log:|stack trace|browser_action|fill_authentication_fields|save_progress|read_candidate_evidence)\b|(?:https?|wss?|socks[45]h?|postgres(?:ql)?|file):\/\/|(?:[A-Z]:[\\/]|\/(?:home|var|opt|tmp|usr)\/)|\b(?:sk[-_](?:live|test|or|proj)[_-]|whsec_|gh[pousr]_|AIza|ya29\.)[A-Za-z0-9_-]{8,}|\b(?:Bearer|Basic)\s+[\w.+\/_=-]{8,}|\b(?:\d{1,3}\.){3}\d{1,3}\b/i.test(text);
+}
+
 export function plainReason(reason: string): string {
   const withoutInternalRefs = reason.replace(/\s*\([af]\d+(?::\d+)?\)/gi, '');
   let translated = withoutInternalRefs;
@@ -75,7 +80,7 @@ export function plainReason(reason: string): string {
   if (/\b(?:[A-Z][A-Z_]+_(?:KEY|TOKEN|URL)|[A-Za-z]+Error|HTTP\s*\d{3}|status(?: code)?[\s:=]+[45]\d{2})\b|\b(?:token|prompt|completion)\s*(?:count|budget|limit|[:=]\s*\d)|https?:\/\/|\bat .+\.(?:ts|js):\d+|\b(?:locator|page|browser|context)\.[a-z]+|Call log:|\b(?:selector|stack trace)\b/i.test(plain)) {
     return 'This step could not be completed. Please try again later.';
   }
-  if (/\b(?:Celeris|Magnus|MiniMax|MiMo|Qwen[a-z0-9.-]*|OpenRouter|Gemini|Claude|Anthropic|OpenAI|GPT(?:-[a-z0-9.]+)?|Patchright|Playwright|ECONNREFUSED|ENOENT|EACCES)\b|(?:[A-Z]:\\|\/home\/|\/var\/)|^\s*[{[]/i.test(plain)) {
+  if (hasPrivateRunDetails(plain) || /^\s*[{[]/.test(plain)) {
     return 'This step could not be completed. Please try again later.';
   }
   if (/\b(?:model|LLM|inference|provider|token(?:s)?|DOM|CDP|VNC|WebSocket|proxy|stack|stderr|stdout)\b/i.test(plain)) {

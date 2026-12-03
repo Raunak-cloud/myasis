@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 
 export interface BrowserSigninSession {
   id?: string;
-  display: number;
   startedAt: number;
   expiresAt: number;
   unlimited?: boolean;

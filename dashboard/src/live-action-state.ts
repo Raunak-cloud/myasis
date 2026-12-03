@@ -5,6 +5,7 @@ interface LiveMessage {
   activity?: LiveActivity | null;
   workerId?: string;
   finished?: boolean;
+  hasPage?: boolean;
   data?: string;
   target?: { url?: string };
   url?: string;
@@ -27,7 +28,7 @@ export function liveViewState(state: LiveViewState, event: ViewEvent): LiveViewS
     case 'attached':
     case 'navigated': {
       const url = event.type === 'attached' ? event.target?.url : event.url;
-      const hasPage = Boolean(url && url !== 'about:blank' && url !== 'about:newtab');
+      const hasPage = event.hasPage ?? Boolean(url && url !== 'about:blank' && url !== 'about:newtab');
       return { phase: 'waiting', hasPage, frame: null };
     }
     case 'ready': return { ...state, phase: state.phase === 'live' ? 'live' : 'waiting' };

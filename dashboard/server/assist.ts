@@ -8,6 +8,8 @@ import type { CandidateProfile } from './candidate-profile.js';
 import { accountApplicationEnvironment, readEnv } from './runner.js';
 import { loadUserSettings, RUN_SETTING_DEFAULTS } from './settings.js';
 import { cleanCoverLetter } from '../../seek-bot/src/cover-letter-policy.js';
+import { plainReason } from '../src/run-messages.js';
+import { listingLink } from './customer-views.js';
 
 /**
  * Backend for the browser extension.
@@ -60,6 +62,16 @@ export function loadQueue(userId: string): QueueItem[] {
   } catch {
     return [];
   }
+}
+
+export function customerQueue(items: QueueItem[]) {
+  return items.map(({ jobId, title, company, location, url, applyUrl, salary, workArrangement, ageDays, score,
+    scoreReasons, fitReason, coverLetter, status, addedAt, decidedAt, skipReason }) => ({
+    jobId, title, company, location, url: listingLink(url), applyUrl: listingLink(applyUrl), salary, workArrangement, ageDays, score, coverLetter,
+    status, addedAt, decidedAt, scoreReasons: Array.isArray(scoreReasons) ? scoreReasons.filter(reason => typeof reason === 'string').map(plainReason) : [],
+    fitReason: typeof fitReason === 'string' ? plainReason(fitReason) : undefined,
+    skipReason: typeof skipReason === 'string' ? plainReason(skipReason) : undefined,
+  }));
 }
 
 function saveQueue(userId: string, items: QueueItem[]) {
