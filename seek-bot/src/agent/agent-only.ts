@@ -7,7 +7,7 @@ import { applicationAgentIdentity, applicationModelEnvironment } from '../applic
 import { cleanCoverLetter, isCoverLetterField } from '../cover-letter-policy.js';
 import { observedApprovedCoverLetter } from '../application-letter.js';
 import { readSavedForm } from './saved-form.js';
-import { waitForChallengeToClear, workingIn } from '../browser.js';
+import { observeVerification, workingIn } from '../browser.js';
 import { config } from '../config.js';
 import { captureApplicationFailure } from '../application-diagnostics.js';
 import { recordFormPage } from '../form-corpus.js';
@@ -153,7 +153,8 @@ Press uses value=key; select_page uses page_index. For take_snapshot, add screen
     purpose: { type: 'string', enum: ['sign_in', 'create_account', 'reset_password'] },
     outcome: { type: 'string', enum: ['accepted', 'rejected', 'needs_verification','uncertain'] }, evidence: string,
   }, ['purpose', 'outcome', 'evidence']),
-  schema('wait_for_verification', "Use the configured service for a visible security challenge, then inspect the page.", {}),
+  schema('wait_for_verification', 'Wait for a recognised security check. Inspect the page afterward. No known challenge means the detector did not recognise one.', {}),
+  schema('captcha-solve', 'Reserved placeholder. It cannot verify or complete a CAPTCHA.', {}),
   investigationTool,
   schema('wait_for_submission_result', "After an application submission attempt, wait for the employer response to change, up to 30 seconds, without resending. Inspect the page afterwards. Waiting alone does not confirm submission.", {}),
   schema('finish', 'End this attempt from fresh employer evidence. Before any submission attempt, recover fixable form/tool problems; unresolved access or technical failures use error with their actual cause. Only after an actual attempt to transmit the completed application may uncertain delivery use error with reason="Submission unconfirmed: ...". Opening Apply, Continue, login and resume selection are preparation. Before applied, inspect the post-send response and copy the complete employer confirmation into receipt.quote. Do not repeat a possibly successful send. Closed/expired jobs use skipped. Needs-human is only for a required unanswered personal question.', {
@@ -677,7 +678,14 @@ async function runApplicationAttempt(options: AgentRunOptions, shared: RecoveryR
       if (ctx.page !== previous) browserRecovery.opened(ctx.page, previous);
       return result;
     }
-    if (name === 'wait_for_verification') return ok(`Configured verification service result: ${await waitForChallengeToClear(ctx.page, 45_000) ? 'surface cleared' : 'surface remains'}. Inspect the page yourself.`);
+    if (name === 'wait_for_verification') {
+      const observation = await observeVerification(ctx.page);
+      return ok(JSON.stringify({
+        ...observation,
+        instruction: 'Inspect the current page. A visible CAPTCHA still needs user verification even if the detector did not recognise it.',
+      }), 'reobserve');
+    }
+    if (name === 'captcha-solve') return ok('Placeholder only. No CAPTCHA verification was performed.', 'advisory');
     if (name === 'record_authentication_result') return doRecordAuthenticationResult(ctx, args);
     if (name === 'create_file') return ok(JSON.stringify(await files.create(String(args.name), String(args.text), args.format as DocumentFormat)));
     if (name === 'render_approved_cover_letter') {

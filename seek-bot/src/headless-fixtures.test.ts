@@ -67,7 +67,7 @@ const address = server.address();
 assert(address && typeof address !== 'string');
 const base = `http://127.0.0.1:${address.port}`;
 process.env.SEEK_BASE = base;
-const { launchBrowser, closeBrowser, getPage, waitForChallengeToClear } = await import('./browser.js');
+const { launchBrowser, closeBrowser, getPage, waitForChallengeToClear, observeVerification } = await import('./browser.js');
 const { searchViaDom, searchUrl, fetchJobDetail } = await import('./discovery.js');
 const { detectChallenge, hasCaptchaSurface } = await import('./captcha/detect.js');
 const { extractFields } = await import('./dom.js');
@@ -234,10 +234,17 @@ try {
   await check('unresolved verification has a bounded wait, no solver calls', async () => {
     await page.setContent(html('<div id="challenge-running">Waiting</div>', 'Just a moment'));
     const before = performance.now(); assert.equal(await waitForChallengeToClear(page, 600), false); assert(performance.now() - before < 3000);
+    assert.deepEqual(await observeVerification(page, 0), { status: 'still-present', service: 'not-used' });
   });
   await check('self-clearing verification returns to normal page', async () => {
     await page.setContent(html('<div id="challenge-running">Waiting</div><script>setTimeout(()=>{document.title="Jobs";document.body.innerHTML="Ready"},250)</script>', 'Just a moment'));
-    assert.equal(await waitForChallengeToClear(page, 2500), true);
+    assert.deepEqual(await observeVerification(page, 2500), { status: 'cleared', service: 'not-used' });
+    assert.equal(await waitForChallengeToClear(page, 0), true);
+  });
+  await check('unrecognised image CAPTCHA is distinguishable from a cleared check', async () => {
+    await page.setContent(html('<form><img alt="CAPTCHA" width="200" height="70"><label>Type below image text<input required></label></form>'));
+    assert.deepEqual(await observeVerification(page, 0), { status: 'no-known-challenge', service: 'not-used' });
+    assert.equal(await page.getByRole('img', { name: 'CAPTCHA' }).isVisible(), true);
   });
   await check('CDP live frames, navigation and reconnect', async () => {
     let frames = 0;

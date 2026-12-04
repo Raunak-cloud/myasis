@@ -497,15 +497,25 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
  * clears on its own in a few seconds, but navigating away while it is still
  * verifying restarts it on the next page, so a run used to spend its first
  * minute re-triggering the same check on every search page and reading each
- * one before SEEK's data had loaded. Resolves true once no challenge is
- * showing; false if it is still there after `timeoutMs`, which the caller's
- * existing captcha check then reports.
+ * one before SEEK's data had loaded. Existing discovery callers can keep
+ * using the boolean result.
  */
 export async function waitForChallengeToClear(page: Page, timeoutMs = 45_000): Promise<boolean> {
+  return (await observeVerification(page, timeoutMs)).status !== 'still-present';
+}
+
+type VerificationObservation = {
+  status: 'no-known-challenge' | 'cleared' | 'still-present';
+  service: 'not-used' | 'completion-reported' | 'completion-unverified';
+};
+
+/** Report what the existing verifier observed, without treating a detector miss as clearance. */
+export async function observeVerification(page: Page, timeoutMs = 45_000): Promise<VerificationObservation> {
   const showing = () => hasCaptchaSurface(page);
   const deadline = Date.now() + timeoutMs;
-  if (await hasHcaptchaChallenge(page)) return false;
-  if (!(await showing())) return true;
+  let service: VerificationObservation['service'] = 'not-used';
+  if (await hasHcaptchaChallenge(page)) return { status: 'still-present', service };
+  if (!(await showing())) return { status: 'no-known-challenge', service };
   console.log('  ⏳ Security verification — waiting for it to clear');
   // Most managed checks clear themselves quickly. Give that free path a short
   // head start, then use the configured solver instead of burning the whole
@@ -513,35 +523,39 @@ export async function waitForChallengeToClear(page: Page, timeoutMs = 45_000): P
   const automaticUntil = Math.min(deadline, Date.now() + 5_000);
   while (Date.now() < automaticUntil) {
     await sleep(500);
-    if (await hasHcaptchaChallenge(page)) return false;
+    if (await hasHcaptchaChallenge(page)) return { status: 'still-present', service };
     if (!(await showing())) {
       // Said out loud, so a check that needed no solver is told apart from one CapMonster cleared.
       console.log('  ✓ Security verification cleared by itself');
       countHealth('captchaSelfCleared');
       await page.waitForLoadState('domcontentloaded').catch(() => {});
-      return true;
+      return { status: 'cleared', service };
     }
   }
-  if (captchaEnabled() && (await handleCaptchaWithCapMonster(page)) === 'solved') {
+  const existingResult = captchaEnabled() ? await handleCaptchaWithCapMonster(page) : 'none';
+  if (existingResult === 'solved') {
+    service = 'completion-reported';
     for (let tries = 0; tries < 30; tries += 1) {
-      if (await hasHcaptchaChallenge(page)) return false;
+      if (await hasHcaptchaChallenge(page)) return { status: 'still-present', service };
       if (!(await showing())) {
         await page.waitForLoadState('domcontentloaded').catch(() => {});
-        return true;
+        return { status: 'cleared', service };
       }
       await sleep(500);
     }
+  } else if (existingResult === 'blocked') {
+    service = 'completion-unverified';
   }
   while (Date.now() < deadline) {
     await sleep(500);
-    if (await hasHcaptchaChallenge(page)) return false;
+    if (await hasHcaptchaChallenge(page)) return { status: 'still-present', service };
     if (!(await showing())) {
       // The real page is now loading behind the cleared challenge.
       await page.waitForLoadState('domcontentloaded').catch(() => {});
-      return true;
+      return { status: 'cleared', service };
     }
   }
-  return false;
+  return { status: 'still-present', service };
 }
 
 /** Jittered human-ish pause. Uniform delays are both rude and a fingerprint. */
