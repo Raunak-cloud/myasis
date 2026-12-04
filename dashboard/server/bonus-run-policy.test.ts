@@ -11,6 +11,9 @@ test('bonus runs use a bounded complimentary projection without changing plan, c
  const billing={free:{allowance:5,used:5,remaining:0},paid:{remaining:0,employerSiteRemaining:0,hasActivePass:false,hasActiveIntensivePass:false},totalRemaining:0} as BillingStatus;
  assert.equal(bonusRunOptions({...options,includeJora:true}).includeJora,true);
  assert.equal(bonusRunOptions({...options,includeJora:false}).includeJora,false);
+ assert.equal(bonusRunOptions({...options,hostedOnly:true}).hostedOnly,true);
+ assert.throws(()=>bonusRunOptions({...options,hostedOnly:true,includeJora:true}),/cannot include Jora/);
+ assert.throws(()=>bonusRunOptions({...options,hostedOnly:'true'}),/whether to limit/);
  const before=structuredClone(billing),saved={MIN_SALARY:'140000',MIN_SCORE:'70',MAX_AGE_DAYS:'10',WORK_ARRANGEMENTS:'remote,hybrid'};
  const allowance=bonusRunAllowance(billing,options.maxApplications);
  assert.equal(allowance.totalRemaining,10);assert.equal(allowance.paid.remaining,10);assert.equal(allowance.paid.hasActiveIntensivePass,false,'a bonus is not a plan or source upgrade');assert.deepEqual(billing,before);
@@ -22,10 +25,10 @@ test('a worker cannot forge bonus authority, target another owner or alter the r
  const original=pool.query,oldAdmins=process.env.ADMIN_EMAILS;process.env.ADMIN_EMAILS='admin@bonus.fixture.invalid';
  const id='d30c85ba-35c1-4e04-9698-7db24ce015b7';
  const settings={BONUS_RUN_ID:id,MAX_APPS_PER_RUN:'10',MIN_SALARY:'126000'};
- let actor='admin@bonus.fixture.invalid',includeJora=false;
+ let actor='admin@bonus.fixture.invalid',includeJora=false,hostedOnly=false;
  pool.query=(async(sql:string,params:unknown[])=>{
   assert.match(sql,/b.user_id=\$2/);assert.match(sql,/r.id=\$3/);assert.match(sql,/r.finished_at IS NULL/);assert.match(sql,/r.started_by=b.started_by/);
-  return {rows:params[0]===id&&params[1]==='183'&&params[2]==='1300'?[{email:actor,max_applications:10,jora_enabled:includeJora,operator_options:{bonusRunId:id,complimentary:true,minimumSalary:'126000',joraEnabled:includeJora}}]:[]};
+  return {rows:params[0]===id&&params[1]==='183'&&params[2]==='1300'?[{email:actor,max_applications:10,jora_enabled:includeJora,hosted_only:hostedOnly,operator_options:{bonusRunId:id,complimentary:true,minimumSalary:'126000',joraEnabled:includeJora,hostedOnly}}]:[]};
  }) as typeof original;
  try{
   assert.deepEqual(await bonusRunEnvironment('183',undefined,{}),{BONUS_RUN_ID:''});
@@ -40,6 +43,13 @@ test('a worker cannot forge bonus authority, target another owner or alter the r
   assert.deepEqual(await bonusRunEnvironment('183','1300',{...settings,JORA_BETA_ENABLED:'true',PLATFORMS:'seek,jora'}),{BONUS_RUN_ID:id});
   await assert.rejects(bonusRunEnvironment('183','1300',{...settings,JORA_BETA_ENABLED:'true',PLATFORMS:'seek'}),/matching administrator/);
   includeJora=false;
+  hostedOnly=true;
+  const hosted={...settings,PLATFORMS:'seek,indeed',APPLY_ONLY:'hosted',ALLOW_EXTERNAL_APPLY:'false'};
+  for(const boards of ['seek,indeed','seek','indeed'])
+   assert.deepEqual(await bonusRunEnvironment('183','1300',{...hosted,PLATFORMS:boards}),{BONUS_RUN_ID:id});
+  for(const invalid of [{PLATFORMS:'seek,jora'},{PLATFORMS:'seek,workday'},{APPLY_ONLY:'all'},{ALLOW_EXTERNAL_APPLY:'true'}])
+   await assert.rejects(bonusRunEnvironment('183','1300',{...hosted,...invalid}),/hosted applications/);
+  hostedOnly=false;
   actor='candidate@bonus.fixture.invalid';await assert.rejects(bonusRunEnvironment('183','1300',settings),/matching administrator/);
  }finally{pool.query=original;if(oldAdmins===undefined)delete process.env.ADMIN_EMAILS;else process.env.ADMIN_EMAILS=oldAdmins;}
 });

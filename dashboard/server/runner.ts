@@ -185,6 +185,7 @@ interface LogLine {
 
 interface RunState {
   priorRunRepairCount?:number;
+  bonus?: boolean;
   running: boolean;
   mode: RunMode | null;
   applicationMode: 'auto' | 'semi-auto' | null;
@@ -557,6 +558,7 @@ class Run {
       applied: 0,
       prepared: 0,
       ownerUserId: userId,
+      bonus: Boolean(env.BONUS_RUN_ID),
       priorRunRepairCount:/^\d+$/.test(overrides.PRIOR_RUN_REPAIR_COUNT??'')?Number(overrides.PRIOR_RUN_REPAIR_COUNT):undefined,
     };
 

@@ -8,7 +8,7 @@ import type {PoolClient} from 'pg';
 
 interface BonusRow {
  id:string;user_id:string;started_by:string;max_applications:number;application_mode:BonusRunOptions['applicationMode'];
- message:string;salary_discount_percent:string;jora_enabled:boolean;status:BonusRun['status'];created_at:Date;claimed_at:Date|null;
+ message:string;salary_discount_percent:string;jora_enabled:boolean;hosted_only:boolean;status:BonusRun['status'];created_at:Date;claimed_at:Date|null;
  run_start_id:string|null;finished_at:Date|null;discovery_plan:BonusDiscoveryPlan|null;
 }
 export async function createBonusRun(userId:string,actorId:string,raw:unknown,id:string=randomUUID(),discovery?:BonusDiscoveryPlan):Promise<string> {
@@ -19,13 +19,14 @@ export async function createBonusRun(userId:string,actorId:string,raw:unknown,id
  const owner=await one('SELECT id FROM users WHERE id=$1 AND blocked_at IS NULL',[userId]);
  if(!owner)throw Error('This account is unavailable.');
  if(!/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(id))throw Error('Invalid bonus run request.');
- const rows=await query<{id:string}>(`INSERT INTO bonus_runs(id,user_id,started_by,max_applications,application_mode,message,salary_discount_percent,jora_enabled,discovery_plan)
-  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT(id) DO NOTHING RETURNING id`,
-  [id,userId,actorId,options.maxApplications,options.applicationMode,options.message,options.salaryDiscountPercent,options.includeJora===true,plan&&JSON.stringify(plan)]);
+ const rows=await query<{id:string}>(`INSERT INTO bonus_runs(id,user_id,started_by,max_applications,application_mode,message,salary_discount_percent,jora_enabled,discovery_plan,hosted_only)
+  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT(id) DO NOTHING RETURNING id`,
+  [id,userId,actorId,options.maxApplications,options.applicationMode,options.message,options.salaryDiscountPercent,options.includeJora===true,plan&&JSON.stringify(plan),options.hostedOnly===true]);
  if(!rows.length){
   const existing=await one<BonusRow>('SELECT * FROM bonus_runs WHERE id=$1 AND user_id=$2 AND started_by=$3',[id,userId,actorId]);
   if(!existing||existing.max_applications!==options.maxApplications||existing.application_mode!==options.applicationMode
    ||existing.message!==options.message||Number(existing.salary_discount_percent)!==options.salaryDiscountPercent||existing.jora_enabled!==(options.includeJora===true)
+   ||existing.hosted_only!==(options.hostedOnly===true)
    ||JSON.stringify(bonusDiscoveryPlan(existing.discovery_plan))!==JSON.stringify(plan))throw Error('The bonus run request has changed.');
  }
  return id;
@@ -45,7 +46,7 @@ export async function bindBonusRun(id:string,userId:string,runId:string):Promise
 export async function bonusRunEnvironment(userId:string,runId:string|undefined|null,settings:Record<string,string>):Promise<Record<string,string>> {
  if(!settings.BONUS_RUN_ID)return {BONUS_RUN_ID:''};
  if(!runId)throw Error('A bonus run requires its recorded administrator authorization.');
- const row=await one<{email:string;max_applications:number;jora_enabled:boolean;discovery_plan:BonusDiscoveryPlan|null;operator_options:{bonusRunId?:string;complimentary?:boolean;minimumSalary?:string;joraEnabled?:boolean;bonusDiscovery?:BonusDiscoveryPlan}}>(`SELECT actor.email,b.max_applications,b.jora_enabled,b.discovery_plan,r.operator_options
+ const row=await one<{email:string;max_applications:number;jora_enabled:boolean;hosted_only:boolean;discovery_plan:BonusDiscoveryPlan|null;operator_options:{bonusRunId?:string;complimentary?:boolean;minimumSalary?:string;joraEnabled?:boolean;hostedOnly?:boolean;bonusDiscovery?:BonusDiscoveryPlan}}>(`SELECT actor.email,b.max_applications,b.jora_enabled,b.hosted_only,b.discovery_plan,r.operator_options
   FROM bonus_runs b JOIN run_starts r ON r.id=b.run_start_id AND r.user_id=b.user_id
   JOIN users actor ON actor.id=b.started_by AND actor.blocked_at IS NULL
   WHERE b.id=$1 AND b.user_id=$2 AND r.id=$3 AND b.status='running' AND r.finished_at IS NULL
@@ -55,6 +56,9 @@ export async function bonusRunEnvironment(userId:string,runId:string|undefined|n
   ||Boolean(row.operator_options.joraEnabled)!==Boolean(row.jora_enabled)
   ||row.jora_enabled&&(settings.JORA_BETA_ENABLED!=='true'||!settings.PLATFORMS?.split(',').includes('jora')))
   throw Error('This bonus run has no matching administrator authorization.');
+ if(row.hosted_only&&(row.operator_options.hostedOnly!==true||settings.APPLY_ONLY!=='hosted'
+  ||settings.ALLOW_EXTERNAL_APPLY!=='false'||!/^(seek(?:,indeed)?|indeed)$/.test(settings.PLATFORMS??'')))
+  throw Error('This bonus run must be limited to SEEK and Indeed hosted applications.');
  const plan=bonusDiscoveryPlan(row.discovery_plan);
  if(!plan)return {BONUS_RUN_ID:settings.BONUS_RUN_ID};
  if(JSON.stringify(bonusDiscoveryPlan(row.operator_options.bonusDiscovery))!==JSON.stringify(plan)
@@ -79,7 +83,7 @@ export async function listBonusRuns(userId:string):Promise<BonusRun[]> {
   FROM bonus_runs b LEFT JOIN run_starts r ON r.id=b.run_start_id AND r.user_id=b.user_id
   WHERE b.user_id=$1 ORDER BY b.created_at DESC LIMIT 10`,[userId]);
  return rows.map(row=>({id:row.id,maxApplications:row.max_applications,applicationMode:row.application_mode,message:row.message,
-  salaryDiscountPercent:Number(row.salary_discount_percent),includeJora:row.jora_enabled,status:row.run_finished_at?row.stopped?'stopped':Number(row.exit_code??0)!==0?'error':'completed':row.status,
+  salaryDiscountPercent:Number(row.salary_discount_percent),includeJora:row.jora_enabled,hostedOnly:row.hosted_only,status:row.run_finished_at?row.stopped?'stopped':Number(row.exit_code??0)!==0?'error':'completed':row.status,
   createdAt:row.created_at.toISOString(),startedAt:row.started_at?.toISOString()??null,finishedAt:(row.run_finished_at??row.finished_at)?.toISOString()??null,
   runId:row.run_start_id,applied:row.applied??0,prepared:Number(row.prepared)}));
 }

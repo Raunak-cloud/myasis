@@ -5,6 +5,7 @@ export interface BonusRunOptions {
  message:string;
  salaryDiscountPercent:number;
  includeJora?:boolean;
+ hostedOnly?:boolean;
 }
 export interface BonusRun extends BonusRunOptions {
  id:string;

@@ -289,7 +289,7 @@ async function prepareAndStart(request: StartRunRequest): Promise<StartRunOutcom
 
   const settingsSnapshot = await runSettingsSnapshotForUser(userId, { unlimited: admin });
   const settings = settingsSnapshot.settings;
-  const employersEnabled=employerApplicationsEnabled(settings);
+  const employersEnabled=!bonus?.hosted_only&&employerApplicationsEnabled(settings);
 
   /**
    * Only known per-account settings are accepted from a browser: without this
@@ -319,6 +319,10 @@ async function prepareAndStart(request: StartRunRequest): Promise<StartRunOutcom
     overrides.BONUS_RUN_ID=bonus.id;
     overrides.MAX_APPS_PER_RUN=String(bonus.max_applications);
     overrides.MIN_SALARY=bonusSalaryFloor(settings.MIN_SALARY,Number(bonus.salary_discount_percent));
+    if(bonus.hosted_only){
+      overrides.PLATFORMS=entitlements.indeedApplications?'seek,indeed':'seek';
+      overrides.APPLY_ONLY='hosted';
+    }
     if(bonus.discovery_plan){
       overrides.KEYWORDS=bonus.discovery_plan.titles.join(', ');
       overrides.MAX_EVALUATIONS=String(bonus.discovery_plan.maxReviews);
@@ -641,7 +645,7 @@ async function prepareAndStart(request: StartRunRequest): Promise<StartRunOutcom
       if(bonus){
         await query("UPDATE run_starts SET operator_options=COALESCE(operator_options,'{}'::jsonb)||$3::jsonb WHERE id=$1 AND user_id=$2",
           [runStartId,userId,JSON.stringify({bonusRunId:bonus.id,bonus:true,complimentary:true,maxApplications:bonus.max_applications,
-            minimumSalary:overrides.MIN_SALARY,originalMinimumSalary:settings.MIN_SALARY,salaryDiscountPercent:Number(bonus.salary_discount_percent),joraEnabled:bonus.jora_enabled,
+            minimumSalary:overrides.MIN_SALARY,originalMinimumSalary:settings.MIN_SALARY,salaryDiscountPercent:Number(bonus.salary_discount_percent),joraEnabled:bonus.jora_enabled,hostedOnly:bonus.hosted_only,
             ...(bonus.discovery_plan?{bonusDiscovery:bonus.discovery_plan,keywords:overrides.KEYWORDS,
               maxEvaluations:bonus.discovery_plan.maxReviews,timeoutMinutes:bonus.discovery_plan.timeoutMinutes}:{})})]);
         await bindBonusRun(bonus.id,userId,runStartId);

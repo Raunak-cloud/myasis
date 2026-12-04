@@ -740,6 +740,7 @@ export function RunPanel({
           >
             {running && <span className="activity-open-dot" aria-hidden="true" />}
             Activity
+            {status?.bonus && <span className="bonus-run-tag">Bonus run</span>}
           </button>}
           {autoSchedule?.enabled && !adminMode ? (
             <button className="btn btn-danger lg" disabled={autoToggling} onClick={() => void setAutoApply(false)}>
@@ -928,6 +929,7 @@ export function RunPanel({
         <div className="console-head">
           <div className="console-status">
             <strong>Activity</strong>
+            {status?.bonus && <span className="bonus-run-tag">Bonus run</span>}
             <span className={`badge ${running ? 'bad' : 'muted'}`}>
               {status?.connectionLost ? 'Checking status' : running ? (
                 <span className="in-progress-label">

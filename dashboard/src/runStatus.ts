@@ -17,6 +17,7 @@ import { DASHBOARD_ACCOUNT_CHANGED } from './dashboard-requests.js';
  */
 interface RunStatus {
   priorRunRepairCount?:number;
+  bonus?: boolean;
   running: boolean;
   mode: string | null;
   applicationMode: 'auto' | 'semi-auto' | null;
