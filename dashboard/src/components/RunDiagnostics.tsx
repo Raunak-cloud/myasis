@@ -14,7 +14,7 @@ const jobStatuses: Record<string, { label: string; tone: string }> = {
   rehearsed: { label: 'Test completed', tone: 'info' },
 };
 
-/** Screenshots for operators. Raw diagnostics remain available to backend inspection. */
+/** Screenshots and verification blockers for operators. */
 export function RunDiagnostics({ runId }: { runId: string }) {
   const [data, setData] = useState<Diagnostics | null>(null);
   const [error, setError] = useState('');
@@ -42,6 +42,7 @@ export function RunDiagnostics({ runId }: { runId: string }) {
         <strong>{item.title}</strong> · {item.company}{' '}
         <span className={`badge ${status.tone}`} aria-label={`Application status: ${status.label}`}>{status.label}</span>{' '}
         <button className="btn btn-small" onClick={() => setAttempt(current => current === item.attemptId ? null : item.attemptId)}>View screenshots</button>
+        {item.verificationReason && <p className="job-meta">{item.verificationReason}</p>}
       </div>;})}
       {attempt && <><button className="btn btn-small" onClick={() => setAttempt(null)}>Close screenshots</button>
         <TraceSteps jobId="" endpoint={`/api/admin/runs/${runId}/attempts/${attempt}`} /></>}

@@ -5,7 +5,7 @@ export interface RunIssue {
 }
 export interface RunAttempt {
   attemptId: string; jobId: string; title: string; company: string; startedAt: string;
-  mode: string; outcome?: string;
+  mode: string; outcome?: string; verificationReason?: string;
 }
 export interface RunDiagnostics {
   priorRunRepair?:import('./priorRunRepair.js').PriorRunRepair|null;live?:boolean;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { activityEvents, activitySummary, formatActivityReason, runResultLabel } from '../src/activity.ts';
+import { activityEvents, activitySummary, customerActivity, formatActivityReason, runResultLabel } from '../src/activity.ts';
 import { plainReason } from '../src/run-messages.ts';
 
 const log = (texts) => texts.map((text, seq) => ({ seq, stream: 'out', text }));
@@ -373,7 +373,7 @@ test('search-only runs and unfinished runs do not report submissions or completi
   assert.equal(activityEvents(lines).some((event) => event.title === 'Run complete'), false);
 });
 
-test('users see a plain security-check explanation while admins retain diagnostics', () => {
+test('a legacy security-check skip only exposes the reason to admins', () => {
   const reason = 'employer.fixture.invalid is not attempted today: CapMonster could not clear the site security verification.';
   const lines = log([
     '→ Applying: Software Engineer @ Deputy.com',
@@ -381,7 +381,7 @@ test('users see a plain security-check explanation while admins retain diagnosti
     '=== Run complete: 0 new application(s) ===',
   ]);
   const user = activityEvents(lines).find((event) => event.outcome === 'skipped');
-  assert.equal(user.detail, "Deputy.com · The site's security check could not be completed.");
+  assert.equal(user.detail, 'Deputy.com');
   const admin = activityEvents(lines, 14, true).find((event) => event.outcome === 'skipped');
   assert.equal(admin.detail, `Deputy.com · ${reason}`);
   assert.equal(lines[1].text, `– skipped: ${reason}`);
@@ -464,6 +464,27 @@ test('interrupted applications do not remain applying after the run ends', () =>
     assert.ok(events.every(event => !event.live && !event.title.startsWith('Applying')));
     assert.doesNotMatch(JSON.stringify(events), /nothing submitted|nothing was submitted/i);
   }
+});
+
+test('verification blockers are visible to operators and keep customer application outcomes accurate', () => {
+  const lines = log([
+    '→ Applying: Analyst @ Example Employer',
+    '✗ error: Image CAPTCHA requires typing the characters shown.',
+    '→ Applying: Engineer @ Different Employer',
+    '– skipped: Application requires hCaptcha verification.',
+    '→ Applying: Manager @ Third Employer',
+    'Submission not confirmed: The security check is still visible.',
+    '→ Applying: Designer @ Fourth Employer',
+    '✗ error: The required attachment could not be uploaded.',
+  ]);
+  const customer = customerActivity(lines).events.filter(event => event.outcome);
+  assert.deepEqual(customer.map(event => event.outcome), ['failed', 'skipped', 'unconfirmed', 'failed']);
+  assert.deepEqual(customer.map(event => event.detail), ['Example Employer', 'Different Employer',
+    'Check your application history on the job site before trying again.', 'Fourth Employer · The required attachment could not be uploaded.']);
+  const operator = activityEvents(lines, Infinity, true).filter(event => event.outcome);
+  assert.match(operator[0].detail, /Image CAPTCHA requires typing the characters shown/);
+  assert.match(operator[1].detail, /hCaptcha/);
+  assert.match(operator[2].detail, /security check/);
 });
 
 test('the activity badge distinguishes unavailable, stopped and partially completed runs', () => {

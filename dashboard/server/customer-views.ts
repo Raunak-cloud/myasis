@@ -1,4 +1,4 @@
-import { plainReason } from '../src/run-messages.js';
+import { applicationVerificationBlock, plainReason } from '../src/run-messages.js';
 import type { PreparedApplication } from '../../seek-bot/src/application-review-types.js';
 import type { SigninSession } from './signin-sessions.js';
 import { EMPLOYER_SOURCES } from '../../seek-bot/src/employer-source-config.js';
@@ -50,7 +50,8 @@ export function customerPreparedReview<T extends {
   id: string; status: string; detail: string | null; application: PreparedApplication; operator_hold?: unknown; security_retry?: unknown;
 }>(row: T) {
   return {
-    id: row.id, status: row.status, detail: row.detail ? plainReason(row.detail) : null,
+    id: row.id, status: row.status,
+    detail: row.detail && !applicationVerificationBlock.test(row.detail) ? plainReason(row.detail) : null,
     application: customerPreparedApplication(row.application),
     operator_hold: row.operator_hold ? { reason: 'This application needs a review before it can be sent.' } : null,
     security_retry: row.security_retry,

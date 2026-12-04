@@ -8,6 +8,8 @@
  * meter summary from anything the patterns miss, so a token count can never
  * reach the page whatever the wording around it.
  */
+export const applicationVerificationBlock = /\b(?:[a-z]*captcha|capmonster|cloudflare|(?:security|human) (?:check|verification)|anti[- ]bot)\b/i;
+
 const PLAIN: Array<[RegExp, string]> = [
   [/Unexpected (?:token|end).*JSON|JSON\.parse|not valid JSON/i, 'Could not load the latest information. Please try again.'],
   [/Failed to fetch|NetworkError|Load failed/i, 'The connection was interrupted. Please try again.'],
@@ -15,7 +17,7 @@ const PLAIN: Array<[RegExp, string]> = [
   [/^Model match score .+ below minimum/i, 'This job is below your chosen match level.'],
   [/Instruction (?:exception review|assessment) violated its evidence schema/i,
     'The job could not be checked reliably against your instructions. Please try again later.'],
-  [/capmonster|captcha|cloudflare|security (?:check|verification)|anti-bot/i,
+  [applicationVerificationBlock,
     "The site's security check could not be completed."],
   [/\bGmail\s+MCP\b[\s\S]*\b(?:unreachable|unavailable|failed|timeout|timed out|could not|cannot)\b/i, 'Email verification is pending.'],
   [/CELERIS_API_KEY|OPENROUTER_(?:JOB_REVIEW_)?API_KEY|matching service is not configured|\bAPI[ _-]?key\b/i,

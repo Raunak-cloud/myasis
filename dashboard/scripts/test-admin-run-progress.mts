@@ -39,6 +39,7 @@ try {
       startedAt: new Date().toISOString(), finishedAt: null, exitCode: null,
       applied: 3, prepared: 0, cost: null, hasLog: false, running: true, progress,
     };
+    const verificationReason = 'Image CAPTCHA remained visible on the application form.';
     await page.route('**/api/**', async route => {
       const path = new URL(route.request().url()).pathname;
       if (path === '/api/admin/runs') return route.fulfill({ json: [
@@ -46,6 +47,12 @@ try {
           progress: { ...progress, reviewed: 18, reviewedEstimated: true } },
         { ...run, id: '0', running: false, finishedAt: run.startedAt, exitCode: 0, bonus: false, progress: null },
       ] });
+      if (path === '/api/admin/runs/2/diagnostics') return route.fulfill({ json: {
+        runId: '2', live: true, issues: [], attempts: [{
+          attemptId: '00000000-0000-4000-8000-000000000001', jobId: 'fixture', title: 'Fixture Analyst',
+          company: 'Fixture Employer', startedAt: run.startedAt, mode: 'auto', outcome: 'error', verificationReason,
+        }],
+      } });
       return route.fulfill({ status: 404, json: { error: 'Fixture endpoint unavailable' } });
     });
     await page.goto(`http://127.0.0.1:${(server.httpServer!.address() as { port: number }).port}/fixture.html`);
@@ -75,6 +82,12 @@ try {
     await live.getByText('2,300', { exact: true }).waitFor();
     assert.equal(await live.locator('td[data-label="Submitted"]').innerText(), '4');
     assert.equal(await live.locator('details[open]').count(), 1);
+    await live.getByRole('button', { name: 'Screenshots' }).click();
+    const screenshots = page.getByRole('region', { name: 'Application screenshots' });
+    const attempt = screenshots.locator('.run-attempt');
+    await attempt.getByText(verificationReason, { exact: true }).waitFor();
+    assert.equal(await attempt.getByLabel('Application status: Failed').count(), 1);
+    assert.equal(await attempt.getByRole('button', { name: 'View screenshots' }).count(), 1);
     console.log(`PASS ${width}px: live totals, older runs, details and layout`);
     await page.close();
   }

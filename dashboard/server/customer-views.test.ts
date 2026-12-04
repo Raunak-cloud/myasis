@@ -36,6 +36,9 @@ test('prepared reviews preserve what the customer approves while excluding opera
   assert.equal(view.application.complimentary, true);
   assert.deepEqual(view.operator_hold, { reason: 'This application needs a review before it can be sent.' });
   assert.doesNotMatch(JSON.stringify(view), /fixture-secret|fixture-hash|fixture-document|fixture-operator|private note|fixture-bonus|Playwright/);
+  const blocked = customerPreparedReview({ id: 'blocked', status: 'failed', detail: 'Image CAPTCHA is still visible.', application: draft });
+  assert.equal(blocked.status, 'failed');
+  assert.equal(blocked.detail, null);
 });
 
 test('browser sign-in needs its session password but does not publish desktop infrastructure', () => {

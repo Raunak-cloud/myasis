@@ -2,6 +2,7 @@ import { existsSync, readFileSync, lstatSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { safeCaptchaDiagnostic } from '../../seek-bot/src/captcha/diagnostics.js';
 import type { RunDiagnostics, RunIssue, RunAttempt } from '../src/run-diagnostics.js';
+import { applicationVerificationBlock } from '../src/run-messages.js';
 import { TRACE_RETENTION_DAYS } from './trace-retention.js';
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -30,6 +31,9 @@ export function readRunDiagnostics(runId: string, directory: string,
         title: event.title, company: event.company, startedAt: event.startedAt, mode: event.mode };
       if (event.outcome) entry.outcome = event.outcome;
       if (event.category === 'application_exception') entry.outcome = 'interrupted';
+      if (['application_stopped', 'application_exception'].includes(event.category) && applicationVerificationBlock.test(event.message)) {
+        entry.verificationReason = String(safeCaptchaDiagnostic(event.message).message ?? '').slice(0, 300);
+      }
       attempts.set(entry.attemptId, entry);
     }
     if (event.severity !== 'info') issues.push({ id: event.id, at: event.at, severity: event.severity,
