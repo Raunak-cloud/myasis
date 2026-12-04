@@ -373,7 +373,7 @@ test('search-only runs and unfinished runs do not report submissions or completi
   assert.equal(activityEvents(lines).some((event) => event.title === 'Run complete'), false);
 });
 
-test('a legacy security-check skip only exposes the reason to admins', () => {
+test('a legacy security-check skip appears only to admins', () => {
   const reason = 'employer.fixture.invalid is not attempted today: CapMonster could not clear the site security verification.';
   const lines = log([
     '→ Applying: Software Engineer @ Deputy.com',
@@ -381,7 +381,7 @@ test('a legacy security-check skip only exposes the reason to admins', () => {
     '=== Run complete: 0 new application(s) ===',
   ]);
   const user = activityEvents(lines).find((event) => event.outcome === 'skipped');
-  assert.equal(user.detail, 'Deputy.com');
+  assert.equal(user, undefined);
   const admin = activityEvents(lines, 14, true).find((event) => event.outcome === 'skipped');
   assert.equal(admin.detail, `Deputy.com · ${reason}`);
   assert.equal(lines[1].text, `– skipped: ${reason}`);
@@ -400,8 +400,8 @@ test('technical details are translated across skips, errors, board failures and 
   for (const reason of reasons) {
     for (const text of [`– skipped: ${reason}`, `✗ error: ${reason}`, `⚠ SEEK: ${reason}`, `Fatal: ${reason}`]) {
       const lines = log(['→ Applying: Example role @ Employer', text]);
-      const detail = activityEvents(lines).at(-1).detail;
-      assert.doesNotMatch(detail, /CapMonster|locator|30000|CELERIS|TypeError|503|https:|budget|24 steps|339614|0\.05270/i);
+      const detail = activityEvents(lines).at(-1)?.detail;
+      assert.doesNotMatch(detail ?? '', /CapMonster|locator|30000|CELERIS|TypeError|503|https:|budget|24 steps|339614|0\.05270/i);
       assert.ok(activityEvents(lines, 14, true).at(-1).detail.includes(reason.split(/[.:]/)[0]));
     }
   }
@@ -466,7 +466,7 @@ test('interrupted applications do not remain applying after the run ends', () =>
   }
 });
 
-test('verification blockers are visible to operators and keep customer application outcomes accurate', () => {
+test('verification-blocked jobs are visible only to operators', () => {
   const lines = log([
     '→ Applying: Analyst @ Example Employer',
     '✗ error: Image CAPTCHA requires typing the characters shown.',
@@ -478,13 +478,36 @@ test('verification blockers are visible to operators and keep customer applicati
     '✗ error: The required attachment could not be uploaded.',
   ]);
   const customer = customerActivity(lines).events.filter(event => event.outcome);
-  assert.deepEqual(customer.map(event => event.outcome), ['failed', 'skipped', 'unconfirmed', 'failed']);
-  assert.deepEqual(customer.map(event => event.detail), ['Example Employer', 'Different Employer',
-    'Check your application history on the job site before trying again.', 'Fourth Employer · The required attachment could not be uploaded.']);
+  assert.deepEqual(customer.map(event => event.outcome), ['failed']);
+  assert.deepEqual(customer.map(event => event.detail), ['Fourth Employer · The required attachment could not be uploaded.']);
   const operator = activityEvents(lines, Infinity, true).filter(event => event.outcome);
   assert.match(operator[0].detail, /Image CAPTCHA requires typing the characters shown/);
   assert.match(operator[1].detail, /hCaptcha/);
   assert.match(operator[2].detail, /security check/);
+});
+
+test('customer activity hides the blocked match title, report and failure hint while preserving another worker', () => {
+  const blockedRun = log([
+    '▶ starting live run',
+    '[worker:seek] ✓ 88 · Visible role @ Visible employer (Sydney) [SEEK]',
+    '[worker:indeed] ✓ 90 · Blocked role @ Blocked employer (Australia) (Sydney) [Indeed]',
+    '[worker:seek] → Applying: Visible role @ Visible employer',
+    '[worker:indeed] → Applying: Blocked role @ Blocked employer (Australia)',
+    '[worker:indeed] ✗ error: The application requires a CAPTCHA.',
+  ]);
+  const active = customerActivity(blockedRun);
+  assert.ok(active.events.some(event => event.title === 'Applying to Visible role' && event.live));
+  assert.doesNotMatch(JSON.stringify(active), /Blocked role|Blocked employer|CAPTCHA|failed/i);
+  const ending = log([...blockedRun.map(line => line.text),
+    '[worker:seek] ✅ submitted (1/5)',
+    '=== Run complete: 1 new application(s) ===',
+    '■ run finished (exit 0)',
+  ]);
+  const customer = customerActivity(ending);
+  assert.equal(customer.finishHint, null);
+  assert.equal(customer.summary.outcomeSummary, '2 profile matches · 1 application submitted.');
+  assert.doesNotMatch(JSON.stringify(customer), /Blocked role|Blocked employer|could not finish|failed/i);
+  assert.match(JSON.stringify(activityEvents(ending, Infinity, true)), /Could not finish: Blocked role/);
 });
 
 test('the activity badge distinguishes unavailable, stopped and partially completed runs', () => {

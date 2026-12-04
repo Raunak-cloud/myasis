@@ -7,9 +7,21 @@ export interface LogLine {
   text: string;
 }
 
-function runFinishHint(lines: LogLine[]) {
+const skippedListing = /^– skipped \((.+)\):\s*(.+?)\s+@\s+(.+)$/i;
+const applicationOutcomeReason = /^(?:✗\s+(?:unexpected )?error|submission not confirmed|– skipped(?: \([^)]*\))?):\s*(.*)$/i;
+
+function isVerificationOutcome(text: string): boolean {
+  const reason = (text.match(skippedListing) ?? text.match(applicationOutcomeReason))?.[1];
+  return Boolean(reason && applicationVerificationBlock.test(reason));
+}
+
+function runFinishHint(lines: LogLine[], showVerificationOutcomes = true) {
   if (lines.some(line => /stop requested/i.test(line.text))) return 'Stopped';
-  if (lines.some(line => /✗\s+(?:unexpected )?error:|Submission not confirmed:|^Fatal:|time limit; stopping the worker/i.test(line.text))) return 'Finished with issues';
+  if (lines.some(line => {
+    const text = line.text.replace(/^\[worker:[a-z]+\] /, '').trim();
+    return (showVerificationOutcomes || !isVerificationOutcome(text))
+      && /✗\s+(?:unexpected )?error:|Submission not confirmed:|^Fatal:|time limit; stopping the worker/i.test(text);
+  })) return 'Finished with issues';
   if (lines.some(line => /time limit; finishing current applications before exiting/i.test(line.text))) return 'Finished at time limit';
   return null;
 }
@@ -78,7 +90,7 @@ export function customerActivity(lines: LogLine[]) {
     title: hasPrivateRunDetails(title) ? 'Application update' : title,
     detail: detail && hasPrivateRunDetails(detail) ? 'This step could not be completed. Please try again later.' : detail,
   }));
-  return { events, summary: activitySummary(lines, events), finishHint: runFinishHint(lines) };
+  return { events, summary: activitySummary(lines, events), finishHint: runFinishHint(lines, false) };
 }
 
 /**
@@ -160,8 +172,6 @@ export function formatActivityReason(raw: string, isAdmin = false): string {
  */
 export function activityEvents(lines: LogLine[], limit = 14, isAdmin = false): ActivityEvent[] {
   const readableError = (raw: string) => formatActivityReason(raw, isAdmin);
-  const applicationFailure = (reason: string) =>
-    isAdmin || !applicationVerificationBlock.test(reason) ? readableError(reason) : undefined;
   const events: ActivityEvent[] = [];
   // Several listings can share one visible entry. Count each logged outcome
   // independently so merging entries cannot create an unexplained remainder.
@@ -198,6 +208,7 @@ export function activityEvents(lines: LogLine[], limit = 14, isAdmin = false): A
   let suitable = 0;
   let latestMatch = '';
   const matchedJobs: string[] = [];
+  let hiddenMatches = 0;
   type Application = { event: ActivityEvent; title: string; company: string; steps: string[]; startedAtMs: number };
   let application: Application | null = null;
   const applications = new Map<string, Application>();
@@ -233,6 +244,28 @@ export function activityEvents(lines: LogLine[], limit = 14, isAdmin = false): A
     application = applications.get(worker) ?? null;
     currentJob = currentJobs.get(worker) ?? '';
     let match: RegExpMatchArray | null;
+    if (!isAdmin && isVerificationOutcome(text)) {
+      const skipped = text.match(skippedListing);
+      const job = skipped ? listing(`${skipped[2]} @ ${skipped[3]}`)
+        : application ? listing(`${application.title} @ ${application.company}`) : null;
+      if (job) {
+        const identity = job.company ? `${job.title} at ${job.company}` : job.title;
+        const index = matchedJobs.lastIndexOf(identity);
+        if (index >= 0) {
+          matchedJobs.splice(index, 1);
+          hiddenMatches++;
+          latestMatch = matchedJobs.at(-1) ?? '';
+          if (review) review.detail = reviewDetail();
+        }
+      }
+      if (!skipped) {
+        const index = application ? events.indexOf(application.event) : -1;
+        if (index >= 0) events.splice(index, 1);
+        applications.delete(worker);
+        currentJobs.delete(worker);
+      }
+      continue;
+    }
     if (line.stream === 'err' && text && !/^Warning:|^at\s/.test(text)) lastErrorOutput = text.replace(/^Fatal:\s*/i, '');
 
     if (/starting (live|search) run/i.test(text)) {
@@ -356,14 +389,14 @@ export function activityEvents(lines: LogLine[], limit = 14, isAdmin = false): A
         recordOutcome(application.event, 'skipped');
         finishApplication(line);
       }
-    } else if ((match = text.match(/^– skipped \((.+)\):\s*(.+?)\s+@\s+(.+)$/i))) {
+    } else if ((match = text.match(skippedListing))) {
       // These decisions precede Applying, so there is no active application event.
       const alreadyApplied = /already applied/i.test(match[1]);
       recordOutcome(add(
         line,
         `${alreadyApplied ? 'Already applied to' : 'Skipped'} ${match[2]}`,
         'neutral',
-        [match[3], alreadyApplied ? 'An application to this role is already recorded. No new application was sent.' : applicationFailure(match[1])].filter(Boolean).join(' · '),
+        `${match[3]} · ${alreadyApplied ? 'An application to this role is already recorded. No new application was sent.' : readableError(match[1])}`,
       ), alreadyApplied ? 'already-applied' : 'skipped');
     } else if ((match = text.match(/^↩ already applied\s*—\s*(.*)/i))) {
       if (application) {
@@ -379,7 +412,7 @@ export function activityEvents(lines: LogLine[], limit = 14, isAdmin = false): A
       application.event.title = `Skipped ${application.title}`;
       application.event.tone = 'neutral';
       recordOutcome(application.event, 'skipped');
-      application.event.detail = [application.company, applicationFailure(match[1])].filter(Boolean).join(' · ');
+      application.event.detail = `${application.company} · ${readableError(match[1])}`;
       finishApplication(line);
     } else if (/Shared application allowance is reached/i.test(text)) {
       if (!applicationLimitEvent) applicationLimit(line, 'This run reached its limit', 'No more applications will be prepared or submitted in this run.');
@@ -398,7 +431,7 @@ export function activityEvents(lines: LogLine[], limit = 14, isAdmin = false): A
       if (application) {
         application.event.title = `Submission not confirmed: ${application.title}`;
         application.event.tone = 'warn';
-        application.event.detail = [applicationFailure(match[1]), 'Check your application history on the job site before trying again.'].filter(Boolean).join(' ');
+        application.event.detail = `${readableError(match[1])} Check your application history on the job site before trying again.`;
         recordOutcome(application.event, 'unconfirmed');
         finishApplication(line);
       } else recordOutcome(add(line, 'Submission not confirmed', 'warn', 'Check your application history on the job site before trying again.'), 'unconfirmed');
@@ -407,10 +440,10 @@ export function activityEvents(lines: LogLine[], limit = 14, isAdmin = false): A
         application.event.title = `Could not finish: ${application.title}`;
         application.event.tone = 'bad';
         recordOutcome(application.event, 'failed');
-        application.event.detail = [application.company, applicationFailure(match[1])].filter(Boolean).join(' · ');
+        application.event.detail = `${application.company} · ${readableError(match[1])}`;
         finishApplication(line);
       } else {
-        add(line, 'A step failed', 'bad', applicationFailure(match[1]));
+        add(line, 'A step failed', 'bad', readableError(match[1]));
       }
     } else if ((match = text.match(/! fit check failed for (.+?):\s*(.*)/i))) {
       add(line, `Could not review a job at ${match[1]}`, 'warn', readableError(match[2]));
@@ -455,7 +488,7 @@ export function activityEvents(lines: LogLine[], limit = 14, isAdmin = false): A
         line,
         'Run complete',
         'done',
-        completionDetail(lines, suitable, Number(match[1]), outcomes),
+        completionDetail(lines, suitable, Number(match[1]), outcomes, hiddenMatches),
       );
     } else if ((match = text.match(/run finished \(exit ([^)]*)\)/i))) {
       finished = true;
@@ -501,7 +534,7 @@ export function activityEvents(lines: LogLine[], limit = 14, isAdmin = false): A
 }
 
 /** Reconcile matches with every logged outcome, independently of the visible feed. */
-function completionDetail(lines: LogLine[], suitable: number, submitted: number, outcomes: OutcomeCounts): string {
+function completionDetail(lines: LogLine[], suitable: number, submitted: number, outcomes: OutcomeCounts, hiddenMatches: number): string {
   const alreadyApplied = outcomes['already-applied'];
   const skipped = outcomes.skipped;
   const needsHuman = outcomes['needs-human'];
@@ -518,7 +551,7 @@ function completionDetail(lines: LogLine[], suitable: number, submitted: number,
     ...(unconfirmed ? [`${unconfirmed} ${unconfirmed === 1 ? 'submission' : 'submissions'} not confirmed`] : []),
     ...(prepared ? [`${prepared} ${prepared === 1 ? 'application awaits' : 'applications await'} your confirmation`] : []),
   ];
-  const remaining = Math.max(0, suitable - submitted - alreadyApplied - skipped - needsHuman - failed - unconfirmed - prepared);
+  const remaining = Math.max(0, suitable - submitted - alreadyApplied - skipped - needsHuman - failed - unconfirmed - prepared - hiddenMatches);
   if (remaining) {
     const reason = lastMatch(lines, /(?:Run|Daily) cap of \d+ (?:already )?reached|Shared application allowance is reached/i)
       ? 'the application limit was reached'
