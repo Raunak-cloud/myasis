@@ -66,8 +66,9 @@ export async function recognizeCaptcha(page: Page): Promise<CaptchaKind | null> 
           const context = (local instanceof HTMLElement ? local.innerText : '').slice(0, 600);
           const prompt = `${fieldLabel} ${context}`;
           if (verification.test(prompt) && arithmetic.test(prompt)) return 'arithmetic' as const;
-          if ((imagePrompt.test(fieldLabel) || imagePrompt.test(context)) && hasGraphic(local)
-            || verification.test(fieldLabel) && hasGraphic(field.closest('form') ?? local, captchaGraphics)) {
+          const requestsImageText = imagePrompt.test(fieldLabel);
+          if ((requestsImageText || imagePrompt.test(context)) && hasGraphic(local)
+            || (requestsImageText || verification.test(fieldLabel)) && hasGraphic(field.closest('form') ?? local, captchaGraphics)) {
             return 'image-text' as const;
           }
         }

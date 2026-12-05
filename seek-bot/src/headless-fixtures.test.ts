@@ -247,6 +247,8 @@ try {
   const framedChallenge = `<fieldset>${captchaImage}<label>Type below image text<input></label></fieldset>`.replaceAll('"', '&quot;');
   const manualChallenges = [
     { name: 'image transcription', body: `<form>${captchaImage}<label>Type below image text<input required></label></form>`, kind: 'image-text' },
+    { name: 'same-form image and input in separate sections', body: `<form><section>${captchaImage}</section><fieldset><input placeholder="Type below image text"></fieldset></form>`, kind: 'image-text' },
+    { name: 'unrelated image in a separate form', body: `<form>${captchaImage}</form><form><fieldset><input placeholder="Type below image text"></fieldset></form>`, kind: null },
     { name: 'canvas transcription', body: '<fieldset><canvas width="200" height="70"></canvas><input placeholder="Enter the characters shown in the image"></fieldset>', kind: 'image-text' },
     { name: 'math CAPTCHA', body: '<fieldset><legend>Human verification</legend><label>Calculate 1 + 2<input type="number"></label></fieldset>', kind: 'arithmetic' },
     { name: 'human checkbox', body: '<label><input type="checkbox">I’m not a robot</label>', kind: 'human-checkbox' },
