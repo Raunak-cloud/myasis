@@ -8,6 +8,7 @@ import { cleanCoverLetter, isCoverLetterField } from '../cover-letter-policy.js'
 import { observedApprovedCoverLetter } from '../application-letter.js';
 import { readSavedForm } from './saved-form.js';
 import { observeVerification, workingIn } from '../browser.js';
+import { recognizeCaptcha } from '../captcha/recognition.js';
 import { config } from '../config.js';
 import { captureApplicationFailure } from '../application-diagnostics.js';
 import { recordFormPage } from '../form-corpus.js';
@@ -153,7 +154,7 @@ Press uses value=key; select_page uses page_index. For take_snapshot, add screen
     purpose: { type: 'string', enum: ['sign_in', 'create_account', 'reset_password'] },
     outcome: { type: 'string', enum: ['accepted', 'rejected', 'needs_verification','uncertain'] }, evidence: string,
   }, ['purpose', 'outcome', 'evidence']),
-  schema('wait_for_verification', 'Wait for a recognised security check. Inspect the page afterward. No known challenge means the detector did not recognise one.', {}),
+  schema('wait_for_verification', 'Check a visible security challenge and report its type when identified. Inspect the page afterward.', {}),
   schema('captcha-solve', 'Reserved placeholder. It cannot verify or complete a CAPTCHA.', {}),
   investigationTool,
   schema('wait_for_submission_result', "After an application submission attempt, wait for the employer response to change, up to 30 seconds, without resending. Inspect the page afterwards. Waiting alone does not confirm submission.", {}),
@@ -680,9 +681,12 @@ async function runApplicationAttempt(options: AgentRunOptions, shared: RecoveryR
     }
     if (name === 'wait_for_verification') {
       const observation = await observeVerification(ctx.page);
+      const kind = await recognizeCaptcha(ctx.page).catch(() => null);
       return ok(JSON.stringify({
         ...observation,
-        instruction: 'Inspect the current page. A visible CAPTCHA still needs user verification even if the detector did not recognise it.',
+        status: kind ? 'still-present' : observation.status,
+        ...(kind ? { kind } : {}),
+        instruction: 'Inspect the current page. Report the type and what is visible if verification still blocks progress.',
       }), 'reobserve');
     }
     if (name === 'captcha-solve') return ok('Placeholder only. No CAPTCHA verification was performed.', 'advisory');

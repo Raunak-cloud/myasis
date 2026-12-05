@@ -91,7 +91,8 @@ globalThis.fetch=(async(_url,init)=>{
   call={name:'wait_for_verification',args:{}};
  }else if(turn===6){
   const verification=JSON.parse(String(last));
-  assert.equal(verification.status,'no-known-challenge');
+  assert.equal(verification.status,'still-present');
+  assert.equal(verification.kind,'image-text');
   assert.equal(verification.service,'not-used');
   assert.equal(await page.getByLabel('Type below image text').isVisible(),true);
   call={name:'finish',args:{status:'already-applied',reason:'The fictional fixture confirms prior application.',evidence:'The page and its address indicate the application is already on file.'}};

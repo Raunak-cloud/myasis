@@ -70,6 +70,7 @@ process.env.SEEK_BASE = base;
 const { launchBrowser, closeBrowser, getPage, waitForChallengeToClear, observeVerification } = await import('./browser.js');
 const { searchViaDom, searchUrl, fetchJobDetail } = await import('./discovery.js');
 const { detectChallenge, hasCaptchaSurface } = await import('./captcha/detect.js');
+const { recognizeCaptcha } = await import('./captcha/recognition.js');
 const { extractFields } = await import('./dom.js');
 const { config } = await import('./config.js');
 const { discoverySearches } = await import('./discovery-search.js');
@@ -220,7 +221,7 @@ try {
     { name: 'Cloudflare full-page challenge', body: '<div id="challenge-running">Waiting</div>', title: 'Just a moment', expected: true, kind: 'cloudflare-challenge' },
     { name: 'unsolved Turnstile', body: '<div class="cf-turnstile" data-sitekey="0x-fixture"></div>', expected: true, kind: 'turnstile' },
     { name: 'solved Turnstile', body: '<div class="cf-turnstile" data-sitekey="0x-fixture"></div><input name="cf-turnstile-response" value="synthetic-token">', expected: false },
-    { name: 'visible hCaptcha puzzle', body: '<iframe src="https://hcaptcha.com.fixture.invalid/puzzle" width="300" height="200"></iframe>', expected: true },
+    { name: 'visible hCaptcha puzzle', body: '<iframe src="https://hcaptcha.com.fixture.invalid/puzzle" width="300" height="200"></iframe>', expected: true, kind: 'hcaptcha' },
     { name: 'hidden hCaptcha puzzle', body: '<iframe src="https://hcaptcha.com.fixture.invalid/puzzle" style="display:none"></iframe>', expected: false },
     { name: 'offscreen hCaptcha puzzle', body: '<iframe src="https://hcaptcha.com.fixture.invalid/puzzle" style="position:absolute;top:-10000px;width:300px;height:200px"></iframe>', expected: false },
     { name: 'invisible hCaptcha checkbox', body: '<iframe src="https://hcaptcha.com.fixture.invalid/?frame=checkbox-invisible" width="300" height="200"></iframe>', expected: false },
@@ -229,7 +230,8 @@ try {
   for (const fixture of challenges) await check(`CAPTCHA recognition: ${fixture.name}`, async () => {
     await page.setContent(html(fixture.body, fixture.title));
     assert.equal(await hasCaptchaSurface(page), fixture.expected);
-    if ('kind' in fixture) assert.equal((await detectChallenge(page))?.kind, fixture.kind);
+    if (fixture.kind && fixture.kind !== 'hcaptcha') assert.equal((await detectChallenge(page))?.kind, fixture.kind);
+    assert.equal(await recognizeCaptcha(page), fixture.kind ?? null);
   });
   await check('unresolved verification has a bounded wait, no solver calls', async () => {
     await page.setContent(html('<div id="challenge-running">Waiting</div>', 'Just a moment'));
@@ -241,10 +243,25 @@ try {
     assert.deepEqual(await observeVerification(page, 2500), { status: 'cleared', service: 'not-used' });
     assert.equal(await waitForChallengeToClear(page, 0), true);
   });
-  await check('unrecognised image CAPTCHA is distinguishable from a cleared check', async () => {
-    await page.setContent(html('<form><img alt="CAPTCHA" width="200" height="70"><label>Type below image text<input required></label></form>'));
+  const captchaImage = '<img alt="CAPTCHA" width="200" height="70">';
+  const framedChallenge = `<fieldset>${captchaImage}<label>Type below image text<input></label></fieldset>`.replaceAll('"', '&quot;');
+  const manualChallenges = [
+    { name: 'image transcription', body: `<form>${captchaImage}<label>Type below image text<input required></label></form>`, kind: 'image-text' },
+    { name: 'canvas transcription', body: '<fieldset><canvas width="200" height="70"></canvas><input placeholder="Enter the characters shown in the image"></fieldset>', kind: 'image-text' },
+    { name: 'math CAPTCHA', body: '<fieldset><legend>Human verification</legend><label>Calculate 1 + 2<input type="number"></label></fieldset>', kind: 'arithmetic' },
+    { name: 'human checkbox', body: '<label><input type="checkbox">I’m not a robot</label>', kind: 'human-checkbox' },
+    { name: 'visual puzzle', body: `<main><h2>Verify you are human</h2><p>Select all images with a bicycle</p>${captchaImage}</main>`, kind: 'image-puzzle' },
+    { name: 'email code with logo', body: '<form><img alt="Company logo" width="200" height="70"><label>Enter the code we sent to your email<input></label></form>', kind: null },
+    { name: 'normal skills question', body: '<fieldset><label>Calculate 1 + 2<input type="number"></label></fieldset>', kind: null },
+    { name: 'hidden image challenge', body: `<form style="opacity:0">${captchaImage}<label>Type below image text<input></label></form>`, kind: null },
+    { name: 'image challenge in a visible frame', body: `<iframe srcdoc="${framedChallenge}"></iframe>`, kind: 'image-text' },
+    { name: 'hidden frame with an image challenge', body: `<iframe style="display:none" srcdoc="${framedChallenge}"></iframe>`, kind: null },
+  ];
+  for (const fixture of manualChallenges) await check(`Read-only CAPTCHA classification: ${fixture.name}`, async () => {
+    await page.setContent(html(fixture.body));
+    assert.equal(await recognizeCaptcha(page), fixture.kind);
+    // The manual labels do not change what the existing verification service sees.
     assert.deepEqual(await observeVerification(page, 0), { status: 'no-known-challenge', service: 'not-used' });
-    assert.equal(await page.getByRole('img', { name: 'CAPTCHA' }).isVisible(), true);
   });
   await check('CDP live frames, navigation and reconnect', async () => {
     let frames = 0;
