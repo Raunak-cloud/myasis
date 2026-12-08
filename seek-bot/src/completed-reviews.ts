@@ -24,13 +24,16 @@ export function completedReviewKeys(job: JobListing): string[] {
   return applicationKeys(job).filter(key => key.startsWith('listing:') || key.startsWith('url:'));
 }
 
+const storageKey = (key: string, context?: string) => context ? key + ':context:' + context : key;
+
 export function validCompletedReview(value: unknown): value is CompletedReview {
   if (!value || typeof value !== 'object') return false;
   const row = value as CompletedReview;
   const fit = row.assessment as SavedFitAssessment & {companyExclusionCheck?:{decision?:unknown};duplicateReview?:unknown};
+  const vacancy = 'listing:' + row.platform + ':' + row.jobId;
   return typeof row.jobId === 'string' && Boolean(row.jobId) && typeof row.platform === 'string'
-    && row.key === `listing:${row.platform}:${row.jobId}` && Array.isArray(row.keys)
-    && row.keys.includes(row.key) && row.keys.every(key => typeof key === 'string' && /^(listing:|url:)/.test(key))
+    && row.key === storageKey(vacancy, row.contextFingerprint) && Array.isArray(row.keys)
+    && row.keys.includes(vacancy) && row.keys.every(key => typeof key === 'string' && /^(listing:|url:)/.test(key))
     && Number.isFinite(Date.parse(row.reviewedAt)) && Boolean(fit)
     && (row.contextFingerprint === undefined || /^[a-f0-9]{64}$/.test(row.contextFingerprint))
     && ['apply', 'skip', 'uncertain'].includes(fit.decision) && fit.shouldApply === (fit.decision === 'apply')
@@ -80,7 +83,7 @@ export function rememberCompletedReview(job: JobListing, assessment: SavedFitAss
   const {path,saved} = snapshot(), keys = completedReviewKeys(job);
   if (completedReview(job, contextFingerprint)) return;
   const {reviewReused: _, ...fit} = assessment;
-  const row: CompletedReview = {key:keys[0],keys,jobId:job.id,platform:job.platform ?? 'seek',
+  const row: CompletedReview = {key:storageKey(keys[0], contextFingerprint),keys,jobId:job.id,platform:job.platform ?? 'seek',
     title:job.title,company:job.company,reviewedAt:new Date().toISOString(),contextFingerprint,assessment:fit};
   // An unresolved employer check, duplicate check or failed response is not a completed fit review.
   if (!validCompletedReview(row)) return;

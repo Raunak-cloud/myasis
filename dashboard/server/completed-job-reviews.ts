@@ -9,7 +9,7 @@ export async function syncCompletedJobReviews(userId: string, dir: string): Prom
   const rows = readCompletedReviews(resolve(dir, COMPLETED_REVIEWS_FILE));
   for (let offset=0;offset<rows.length;offset+=200) {
     await query(`INSERT INTO completed_job_reviews(user_id,review_key,payload,reviewed_at)
-      SELECT $1,(row->>'key') || COALESCE(':context:' || (row->>'contextFingerprint'),''),row,(row->>'reviewedAt')::timestamptz
+      SELECT $1,row->>'key',row,(row->>'reviewedAt')::timestamptz
       FROM jsonb_array_elements($2::jsonb) row
       ON CONFLICT(user_id,review_key) DO NOTHING`,[userId,JSON.stringify(rows.slice(offset,offset+200))]);
   }
