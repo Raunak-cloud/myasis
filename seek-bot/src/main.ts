@@ -54,7 +54,7 @@ import { measured, metric } from './pipeline.js';
 import { enabledPlatforms, isApplicationOnlyPlatform, type PlatformId } from './platforms.js';
 import { REVIEW_TTL, ReviewCache, applicationRejectionCache, listingFingerprint, reviewCacheMetadata, reviewContentFingerprint, reviewContextFingerprint, currentFitReview } from './review-cache.js';
 import { completedReview } from './completed-reviews.js';
-import { strictApplicationRules, strictListingRejection, strictTitleRejection } from './strict-application-rules.js';
+import { strictApplicationRules } from './strict-application-rules.js';
 import { ApplicationSkipMemory } from './application-skip-memory.js';
 import { chosenListings, loadReviewVerdicts } from './review-verdicts.js';
 import { countHealth, setRunSearchProgress } from './run-health.js';
@@ -382,12 +382,6 @@ async function main() {
           continue;
         }
 
-        const titleMismatch = strictRules && strictTitleRejection(strictRules, job.title);
-        if (titleMismatch) {
-          bump('fit mismatch');
-          logOutcome({status:'skipped',jobId:job.id,title:job.title,company:job.company,url:job.url,reason:titleMismatch});
-          continue;
-        }
         const completed = completedReview(job, strictReviewContext);
         if ((completed ? !completed.assessment.shouldApply : !strictRules && reviewCache.reviewed(job)) && !approvedApplication(job) && job.source !== 'chosen') {
           bump('already reviewed');
@@ -1183,12 +1177,6 @@ async function main() {
           if(skipExistingApplication(job) || waitingOnCandidate(job) || stoppedPlatform(job.platform??'seek')
             || deterministicExclusion(job) || job.applicationMode&&job.applicationMode!=='unknown'&&outsideScope(job.applicationMode))continue;
           if (strictRules) {
-            const mismatch = strictListingRejection(strictRules, job);
-            if (mismatch) {
-              bump('fit mismatch');
-              logOutcome({status:'skipped',jobId:job.id,title:job.title,company:job.company,url:job.url,reason:mismatch});
-              continue;
-            }
             // A previously approved form cannot reuse a review of old preferences.
             let fresh: FitAssessment;
             try { fresh = await assessFit(job, profile); }
@@ -1337,8 +1325,7 @@ async function main() {
           const selectedApproval=retryApproval??approvedApplication(job);
           if (strictRules) {
             const review = currentFitReview(job, profile);
-            const reason = strictListingRejection(strictRules, job)
-              ?? (!review || review.score < config.rules.minScore ? 'No eligible match was confirmed under the current instructions.' : undefined)
+            const reason = (!review || review.score < config.rules.minScore ? 'No eligible match was confirmed under the current instructions.' : undefined)
               ?? (selectedApproval?.email ? 'needs manual: Email application requires a written message.' : undefined);
             if (reason) {
               logOutcome({status:'skipped',jobId:job.id,title:job.title,company:job.company,url:job.url,reviewId:selectedApproval?.id,reason});

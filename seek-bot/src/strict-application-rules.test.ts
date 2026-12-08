@@ -6,7 +6,7 @@ import test from 'node:test';
 import { withApplicationModel } from './application-model.js';
 import { completedReview, rememberCompletedReview, reuseCompletedReview } from './completed-reviews.js';
 import { assessFit } from './llm.js';
-import { strictApplicationRules, strictFormQuestion, strictListingRejection, strictTitleRejection } from './strict-application-rules.js';
+import { strictApplicationRules, strictFormQuestion } from './strict-application-rules.js';
 import type { FormField, JobListing, CandidateProfile } from './types.js';
 
 const instructions = [
@@ -28,25 +28,6 @@ const job: JobListing = {id:'96322025',company:'Fixture',title:'Senior BI Analys
 const full = { decision:'apply' as const, shouldApply:true, matchScore:92, reason:'Historical approval', evidence:[], injectionSuspected:false };
 const field = (label:string,currentValue?:string): FormField => ({ref:'1',kind:'select',label,required:true,currentValue});
 
-test('exact titles, multiline lists, explicit exceptions and core stack',()=>{
-  assert.equal(strictApplicationRules('Prefer remote'), undefined);
-  assert.equal(strictTitleRejection(rules,'Senior BI Analyst'), undefined);
-  assert.equal(strictTitleRejection(rules,'Analytics Engineer'), undefined);
-  for (const title of ['Senior Data Analyst - Finance Data', 'Senior Data Analyst – Finance Data',
-    'Senior Data Analyst (Finance Data)', 'Senior Data Analyst(Finance Data)', 'Senior Data Analyst: Finance Data', 'Senior Data Analyst | Finance Data']) {
-    assert.equal(strictTitleRejection(rules,title), undefined);
-  }
-  for (const title of ['Reporting & Analytics Manager','Data Solutions Lead - Snowflake','Data Analyst','Data Analyst - Senior Data Analyst']) {
-    assert.match(strictTitleRejection(rules,title)!, /approved title list/);
-  }
-  assert.match(strictTitleRejection(rules, 'Senior Data Analyst - Specialist')!, /explicitly excluded/);
-  assert.match(strictTitleRejection(rules, 'Senior Data Analyst - Specialists')!, /explicitly excluded/);
-  assert.equal(strictListingRejection(rules,{...job,title:'Business Intelligence Analyst - Reporting'}),undefined);
-  assert.match(strictListingRejection(rules,{...job,title:'Business Intelligence Analyst - Reporting',description:job.description!.replace('5 years','2 years')})!,/minimum experience/);
-  assert.match(strictListingRejection(rules,{...job,title:'Reporting Analyst',description:job.description!.replace('5 years','2 years')})!,/minimum experience/);
-  assert.match(strictListingRejection(rules,{...job,description:'SQL and Snowflake data modelling'})!,/all three/);
-});
-
 test('only the approved answers and routine form mechanics may pass',()=>{
   assert.equal(strictFormQuestion(rules,[field('First name'),field('Which of the following statements best describes your right to work in Australia?','Australian Citizen'),
     field('Do you identify as Aboriginal and/or Torres Strait Islander?','No')],true),undefined);
@@ -56,7 +37,7 @@ test('only the approved answers and routine form mechanics may pass',()=>{
   assert.equal(strictFormQuestion(rules,[field('Do you identify as a First Nations Australian?','Yes')],true),'Do you identify as a First Nations Australian?');
 });
 
-test('a changed policy cannot reuse a completed match and an out-of-list cached approval never reaches the model',async()=>{
+test('a changed policy cannot reuse a completed match',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'strict-standing-'));
   const {config}=await import('./config.js');
   const previous=config.aiInstructions;
@@ -71,11 +52,72 @@ test('a changed policy cannot reuse a completed match and an out-of-list cached 
       assert.equal(rejected.shouldApply,false);
       assert.equal((await reuseCompletedReview(job,async()=>{throw Error('unexpected recheck');},current)).reviewReused,true);
       assert.equal(completedReview(job)?.assessment.shouldApply,true);
-      const different={...job,title:'Data Solutions Lead - Snowflake'};
-      const result=await assessFit(different,{} as CandidateProfile);
-      assert.equal(result.shouldApply,false);
-      assert.match(result.reason,/approved title list/);
     });
   }finally{config.aiInstructions=previous;rmSync(dir,{recursive:true,force:true});}
+});
+
+
+test('the fit reviewer receives full titles and decides whether they match the saved instructions', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'strict-title-review-'));
+  const { config } = await import('./config.js');
+  const previousInstructions = config.aiInstructions;
+  const previousFetch = globalThis.fetch;
+  const profile: CandidateProfile = {
+    name: 'Fixture', phone: '', email: 'fixture@example.test', nationality: '', expectedSalary: '',
+    noticePeriod: '', willingToRelocate: false, experienceSummary: 'Senior BI and reporting.',
+    skills: ['SQL', 'Power BI', 'Data modelling'], excludedDomains: [], securityClearance: '',
+  };
+  const cases = [
+    { title: 'Senior Data Analyst - Finance Data', matches: true },
+    { title: 'Senior Data Analyst Finance Data', matches: true },
+    { title: 'Data Solutions Lead - Snowflake', matches: false },
+    { title: 'Senior Data Analyst - Specialist', matches: false },
+  ];
+  config.aiInstructions = instructions;
+  let requests = 0;
+  try {
+    await withApplicationModel({ DATA_DIR: dir, OPENROUTER_JOB_REVIEW_API_KEY: 'fictional-key', COST_TRACKING: 'false' }, async () => {
+      for (const [index, example] of cases.entries()) {
+        const listing = { ...job, id: 'title-review-' + index, title: example.title, url: 'https://fixture.invalid/title/' + index,
+          description: job.description + ' Hybrid in Sydney.' };
+        globalThis.fetch = async (_url, init) => {
+          requests++;
+          const body = JSON.parse(String(init?.body));
+          const messages = body.messages.map((message: { content: string }) => message.content).join('\n');
+          assert.ok(messages.includes(listing.title));
+          assert.ok(messages.includes(listing.description));
+          assert.ok(messages.includes(JSON.stringify(instructions)));
+          assert.match(messages, /Judge their meaning in context/);
+          const schema = JSON.parse(body.messages[0].content.slice('Return exactly one JSON object satisfying this JSON schema: '.length));
+          const roleSchema = schema.properties.roleFitCheck.properties;
+          const approved = example.matches;
+          const reason = approved ? 'Finance Data describes the team of a Senior Data Analyst vacancy.' : 'The full title and duties do not match an allowed role.';
+          const result = {
+            decision: approved ? 'apply' : 'skip', matchScore: approved ? 92 : 25,
+            reason, evidence: [listing.description], injectionSuspected: false,
+            instructionCheck: { violated: !approved, ruleQuote: approved ? '' : 'TITLE MUST MATCH ONE OF THESE', explanation: reason },
+            roleFitCheck: {
+              alignment: approved ? 'aligned' : 'mismatch', employerEvidence: listing.description,
+              candidateEvidence: profile.experienceSummary, explanation: reason,
+              currentIntent: { scope: 'bounded', source: 'current-standing-instructions',
+                passageId: roleSchema.currentIntent.properties.passageId.enum[1], requestedWork: 'Senior data and BI roles.' },
+              primaryOutputs: [{ output: 'Build dashboards', employerPassageId: roleSchema.primaryOutputs.items.properties.employerPassageId.enum[0],
+                relationship: approved ? 'requested-work' : 'capability-only', mapping: reason }],
+            },
+            workArrangementCheck: { offered: ['hybrid'], evidence: 'Hybrid in Sydney.' },
+          };
+          return Response.json({ choices: [{ message: { content: JSON.stringify(result) } }] });
+        };
+        const result = await assessFit(listing, profile);
+        assert.equal(result.shouldApply, example.matches, example.title + ': ' + result.reason);
+        assert.equal((await assessFit(listing, profile)).reviewReused, true);
+      }
+      assert.equal(requests, cases.length);
+    });
+  } finally {
+    globalThis.fetch = previousFetch;
+    config.aiInstructions = previousInstructions;
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 

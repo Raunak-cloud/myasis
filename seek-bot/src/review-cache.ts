@@ -88,7 +88,7 @@ export function reviewContextFingerprint(profile: CandidateProfile): string {
     // invalidates prior suitability decisions even when the CV is unchanged.
     keywords: config.keywords,
     instructions: config.aiInstructions,
-    ...(strictApplicationRules(config.aiInstructions) ? { strictStandingRulesVersion: 2 } : {}),
+    ...(strictApplicationRules(config.aiInstructions) ? { strictStandingRulesVersion: 3 } : {}),
     excludedCompanies: config.excludedCompanies,
     rules: config.rules,
     search: config.search,

@@ -19,7 +19,7 @@ import { fitProvenanceCatalog, fitProvenanceWireSchema, resolveFitProvenanceWire
 import { loadReviewVerdicts, verdictContext } from './review-verdicts.js';
 import { completedReview, reuseCompletedReview } from './completed-reviews.js';
 import { reviewContextFingerprint } from './review-cache.js';
-import { strictApplicationRules, strictListingRejection } from './strict-application-rules.js';
+import { strictApplicationRules } from './strict-application-rules.js';
 import type { SavedFitAssessment, FitInstructionCheck } from './fit-assessment-types.js';
 export type { FitInstructionCheck } from './fit-assessment-types.js';
 
@@ -632,8 +632,9 @@ export function assessFit(job: JobListing, profile: CandidateProfile): Promise<F
     const reject = (reason: string): FitAssessment => ({
       decision: 'skip', shouldApply: false, matchScore: 0, reason, evidence: [], injectionSuspected: false,
     });
-    const mismatch = strictListingRejection(strict, job);
-    if (mismatch) return Promise.resolve(reject(mismatch));
+    if (!job.description?.trim()) {
+      return Promise.resolve(reject('No employer description was available to review against the current instructions.'));
+    }
     return reuseCompletedReview(job, async () => {
       const fit = await assessFitScoped(job, profile);
       if (fit.shouldApply && (fit.instructionCheck?.violated !== false || fit.matchScore < config.rules.minScore
@@ -647,6 +648,7 @@ export function assessFit(job: JobListing, profile: CandidateProfile): Promise<F
 }
 async function assessFitScoped(job: JobListing, profile: CandidateProfile): Promise<FitAssessment> {
   const model = FIT_CLASSIFIER_MODEL;
+  const strict = strictApplicationRules(config.aiInstructions);
   const duplicateReview = reviewCurrentDuplicate(job);
   if (duplicateReview.decision === 'duplicate') return {
     duplicateReview, decision: 'skip', shouldApply: false, matchScore: 0,
@@ -686,7 +688,7 @@ Never revive those quotations as global restrictions, instruction conflicts, ski
 reasons to lower matchScore. A No answer about a specific old posting applies to that posting.
 ${config.aiInstructions.trim() ? 'Enforce the current requested work and standing instructions above; do not substitute a historical career.' : 'No standing instructions exist. Do not claim the candidate excludes any category of role based on historical quoted instructions.'}
 Evaluate suitability from the actual job requirements, candidate facts and current preferences.
-${strictApplicationRules(config.aiInstructions) ? 'Require a listed base title or a listed experience exception. A descriptive qualifier after a title separator does not change an approved base title. Do not expand the list by synonyms or seniority. Interpret the named exclusions against the full title, including any qualifier, and the actual primary duties, confirm that the required tools are core instead of preferred or incidental, and require evidence for an allowed location and work arrangement. When evidence is ambiguous, skip.' : ''}
+${strict ? 'Use the full advertised title and employer description to decide which listed role, if any, the employer is hiring for. Formatting, team or domain qualifiers, and contract notes can describe the same listed role. Judge their meaning in context. Shared words or general seniority cannot turn a different role into a listed one. Apply the named exclusions to the full title and main duties, enforce the experience minimum for any listed exception, and check that the required skills are core duties and that the ad establishes an allowed location and work arrangement. Explain which title in the current instructions matches the listing, or why none does. When unsure, skip.' : ''}
 Return only the requested JSON.`;
   const reviewHistory = recentReviewFeedback();
   const priorOutcome = reviewHistory.get(JSON.stringify([job.id, job.title, job.company]));
@@ -704,8 +706,8 @@ Return only the requested JSON.`;
 Evaluate this job within the candidate's CURRENT requested work. Support an explicit current career change; never infer one from a historical CV.
 ${JOB_EVALUATION_POLICY}
 ${JOB_FIT_POLICY}
-Do not assume a technology career or require a matching job title. Consider actual
-responsibilities, relevant experience and transferable skills.
+Do not assume a technology career. Honor any explicit title limits in the current instructions.
+Otherwise use responsibilities, relevant experience and transferable skills to judge fit.
 CANDIDATE PROFILE
 ${profileBlock(profile)}
 FULL CANDIDATE PROFILE (authoritative data)
@@ -804,7 +806,7 @@ broader target-role shorthand or search terms. Current bounded intent governs ov
 CV, general-purpose cover letter, qualification or transferable capability. Such documents can
 support candidateEvidence, but cannot supply a passage attributed to current settings or grant
 permission to pursue a different occupation. Do not treat capability as occupation permission.
-Search keywords define requested job functions, not an exact title-token test. Accept synonyms
+Search keywords define requested job functions. Respect explicit title limits in current instructions. Otherwise accept synonyms
 and title variations within those functions, not unrelated work supported only by the CV.
 Only explicit current instructions may broaden that direction. If current sources truly do not
 bound occupation (for example generic hours/location terms), cite the applicable current

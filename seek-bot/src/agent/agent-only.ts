@@ -45,7 +45,7 @@ import { prepareEmailApplication } from './prepare-email.js';
 import { normaliseBlockedQuestions } from '../blocked-questions.js';
 import { jobPreferenceContext } from '../job-fit-policy.js';
 import { currentFitReview } from '../review-cache.js';
-import { strictApplicationRules, strictFormQuestion, strictListingRejection } from '../strict-application-rules.js';
+import { strictApplicationRules, strictFormQuestion } from '../strict-application-rules.js';
 import type { FitRejection } from '../types.js';
 import { ApplicationMemory } from './application-memory.js';
 import { ApplicationTurnCoordinator } from './application-turn.js';
@@ -287,10 +287,10 @@ async function runApplicationAttempt(options: AgentRunOptions, shared: RecoveryR
   const hasStrictAnswers = Boolean(strictRules?.approvedAnswers.size);
   const currentStrictMatch = strictRules && currentFitReview(options.job, options.profile);
   if (strictRules) {
-    const reason = strictListingRejection(strictRules, options.job)
-      ?? (!currentStrictMatch || currentStrictMatch.score < config.rules.minScore
-        ? 'No eligible match was confirmed under the current instructions.' : undefined);
-    if (reason) return {outcome:{status:'skipped',reason},captured:[],actions:[],applicationUrl,submitPressed:false,steps:0,usage:'No model calls.'};
+    if (!currentStrictMatch || currentStrictMatch.score < config.rules.minScore) {
+      return {outcome:{status:'skipped',reason:'No eligible match was confirmed under the current instructions.'},
+        captured:[],actions:[],applicationUrl,submitPressed:false,steps:0,usage:'No model calls.'};
+    }
   }
   const needsManual = (reason: string): ToolResult => ({kind:'terminal',outcome:{status:'skipped',reason:'needs manual: '+reason}});
   const meter = options.continuation?.meter ?? new ProgressBudget(config.celeris.budgetUsdPerApplication, config.celeris.progressBudgetUsdPerApplication);
