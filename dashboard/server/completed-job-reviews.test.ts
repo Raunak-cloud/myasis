@@ -48,6 +48,12 @@ test('completed reviews backfill, survive export/replay and crashes, and never c
   assert.equal(readCompletedReviews(join(directory,COMPLETED_REVIEWS_FILE)).length,506,'history survives multiple import batches and the visible 500-row retention');
   await client.query(migration);
   assert.equal((await client.query('SELECT count(*)::int n FROM completed_job_reviews WHERE user_id=1')).rows[0].n,506);
+  const scoped={...row('fresh','skip'),contextFingerprint:'a'.repeat(64)};
+  writeFileSync(join(directory,COMPLETED_REVIEWS_FILE),JSON.stringify(scoped));
+  await exportCompletedJobReviews('1',directory);
+  const versions=readCompletedReviews(join(directory,COMPLETED_REVIEWS_FILE)).filter(x=>x.jobId==='fresh');
+  assert.equal(versions.find(x=>x.contextFingerprint===scoped.contextFingerprint)?.assessment.decision,'skip');
+  assert.equal(versions.find(x=>!x.contextFingerprint)?.assessment.decision,'apply');
   await client.query('DELETE FROM users WHERE id=1');
   assert.equal((await client.query('SELECT count(*)::int n FROM completed_job_reviews WHERE user_id=1')).rows[0].n,0);
   assert.equal((await client.query('SELECT payload FROM completed_job_reviews WHERE user_id=2')).rows[0].payload.assessment.decision,'skip');

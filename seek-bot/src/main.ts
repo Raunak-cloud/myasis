@@ -52,8 +52,9 @@ import { assessFit, rankJobsForReview, reviewKey, type FitAssessment } from './l
 import { SitePacer } from './pacing.js';
 import { measured, metric } from './pipeline.js';
 import { enabledPlatforms, isApplicationOnlyPlatform, type PlatformId } from './platforms.js';
-import { REVIEW_TTL, ReviewCache, applicationRejectionCache, listingFingerprint, reviewCacheMetadata, reviewContentFingerprint, reviewContextFingerprint } from './review-cache.js';
+import { REVIEW_TTL, ReviewCache, applicationRejectionCache, listingFingerprint, reviewCacheMetadata, reviewContentFingerprint, reviewContextFingerprint, currentFitReview } from './review-cache.js';
 import { completedReview } from './completed-reviews.js';
+import { strictApplicationRules, strictListingRejection, strictTitleRejection } from './strict-application-rules.js';
 import { ApplicationSkipMemory } from './application-skip-memory.js';
 import { chosenListings, loadReviewVerdicts } from './review-verdicts.js';
 import { countHealth, setRunSearchProgress } from './run-health.js';
@@ -61,7 +62,7 @@ import { groupRunFilters } from './run-progress.js';
 import { outsideScope, runScope, SCOPE_LABEL, scopeSkipReason } from './run-scope.js';
 import { deterministicExclusion, scoreJob } from './scoring.js';
 import { AppliedIndex, logOutcome, saveRunSummary, syncFromSeek, recordUnconfirmedApplication } from './store.js';
-import { reviewDuplicate, DuplicateReviewQueue } from './duplicate-review.js';
+import { reviewDuplicate, DuplicateReviewQueue, duplicateSubmissionKeys } from './duplicate-review.js';
 import type { ApplyOutcome, CandidateProfile, JobListing } from './types.js';
 import { approvedApplications, approvedApplication, pendingApplicationKeys, preparingApplications, withApprovedRetry } from './application-review.js';
 import { deferredTechnicalRetryKeys, claimTechnicalRetryFallback } from './technical-retry-client.js';
@@ -219,6 +220,8 @@ async function main() {
     allowExternalApply: config.allowExternalApply && runScope() !== 'hosted',
   });
   const reviewContext = reviewContextFingerprint(profile);
+  const strictRules = strictApplicationRules(config.aiInstructions);
+  const strictReviewContext = strictRules ? reviewContext : undefined;
   const applicationSkips = new ApplicationSkipMemory();
   const rememberExistingApplication = (job: JobListing, reason: string) => {
     if (index.hasApplication(job)) return;
@@ -379,18 +382,24 @@ async function main() {
           continue;
         }
 
-        const completed = completedReview(job);
-        if ((completed ? !completed.assessment.shouldApply : reviewCache.reviewed(job)) && !approvedApplication(job) && job.source !== 'chosen') {
+        const titleMismatch = strictRules && strictTitleRejection(strictRules, job.title);
+        if (titleMismatch) {
+          bump('fit mismatch');
+          logOutcome({status:'skipped',jobId:job.id,title:job.title,company:job.company,url:job.url,reason:titleMismatch});
+          continue;
+        }
+        const completed = completedReview(job, strictReviewContext);
+        if ((completed ? !completed.assessment.shouldApply : !strictRules && reviewCache.reviewed(job)) && !approvedApplication(job) && job.source !== 'chosen') {
           bump('already reviewed');
           continue;
         }
 
-        const prior = approvedApplication(job) || job.source === 'chosen' ? undefined : reviewCache.suppression(job, reviewContext);
+        const prior = strictRules || approvedApplication(job) || job.source === 'chosen' ? undefined : reviewCache.suppression(job, reviewContext);
         if (prior) {
           bump(`recent ${prior.disposition}`);
           continue;
         }
-        if (!approvedApplication(job) && job.source !== 'chosen' && reviewCache.prior(job, reviewContext)) priorRejections.add(key);
+        if (!strictRules && !approvedApplication(job) && job.source !== 'chosen' && reviewCache.prior(job, reviewContext)) priorRejections.add(key);
         if (job.applicationMode === 'external' && !config.allowExternalApply) {
           bump('external application disabled');
           logOutcome({
@@ -931,7 +940,7 @@ async function main() {
       // Claim capacity before the first await. Page reads now overlap, but the
       // evaluation allowance remains one run-wide budget. Unusable reads return
       // their reservation in finally, including navigation failures and walls.
-      const previouslyReviewed = Boolean(completedReview(stub));
+      const previouslyReviewed = Boolean(completedReview(stub, strictReviewContext));
       const revalidating = priorRejections.has(listingKey(stub)) || previouslyReviewed;
       if (!revalidating) { evaluated++; reviewReservations.add(reviewReservationKey(stub)); }
       let retained = false;
@@ -1002,7 +1011,7 @@ async function main() {
 
           // No instruction/model call, reading pause or retained review slot
           // for an unchanged rejection, including description-only rechecks.
-          if (!approvedApplication(stub) && stub.source !== 'chosen' && reviewCache.suppression(job, reviewContext)) {
+          if (!strictRules && !approvedApplication(stub) && stub.source !== 'chosen' && reviewCache.suppression(job, reviewContext)) {
             bump('unchanged rejection');
             console.log(`  - unchanged rejection: ${jobLabel(job)} (no AI review)`);
             return;
@@ -1081,7 +1090,7 @@ async function main() {
           const score = heuristic?.total ?? priority?.priority ?? 0;
           const scoreReasons = heuristic?.reasons ?? (priority?.reason ? [priority.reason] : []);
           /** The candidate's own call on a job the fit check skipped before; nothing to judge again. */
-          const chosenFit: FitAssessment | null = stub.source === 'chosen'
+          const chosenFit: FitAssessment | null = stub.source === 'chosen' && !strictRules
             ? {
                 decision: 'apply',
                 shouldApply: true,
@@ -1173,6 +1182,28 @@ async function main() {
           if (isApplicationOnlyPlatform(job.platform ?? 'seek')) job.applicationMode = 'external';
           if(skipExistingApplication(job) || waitingOnCandidate(job) || stoppedPlatform(job.platform??'seek')
             || deterministicExclusion(job) || job.applicationMode&&job.applicationMode!=='unknown'&&outsideScope(job.applicationMode))continue;
+          if (strictRules) {
+            const mismatch = strictListingRejection(strictRules, job);
+            if (mismatch) {
+              bump('fit mismatch');
+              logOutcome({status:'skipped',jobId:job.id,title:job.title,company:job.company,url:job.url,reason:mismatch});
+              continue;
+            }
+            // A previously approved form cannot reuse a review of old preferences.
+            let fresh: FitAssessment;
+            try { fresh = await assessFit(job, profile); }
+            catch (error) { console.warn('Saved match could not be rechecked:', (error as Error).message); continue; }
+            if (!fresh.shouldApply || fresh.matchScore < config.rules.minScore || limitReached()) {
+              bump('fit mismatch');
+              logOutcome({status:'skipped',jobId:job.id,title:job.title,company:job.company,url:job.url,reason:fresh.reason});
+              continue;
+            }
+            job.fitReview={score:fresh.matchScore,reason:fresh.reason,evidence:fresh.evidence,
+              roleFitCheck:fresh.roleFitCheck,workArrangementCheck:fresh.workArrangementCheck,
+              contentFingerprint:reviewContentFingerprint(job)!,contextFingerprint:reviewContext};
+            candidates.push({job,score:fresh.matchScore,why:fresh.reason,reasons:fresh.evidence,retry});
+            continue;
+          }
           const saved=completedReview(job)?.assessment;
           const previous=saved ? {score:saved.matchScore,reason:saved.reason,evidence:saved.evidence,
             roleFitCheck:saved.roleFitCheck,workArrangementCheck:saved.workArrangementCheck}:job.fitReview;
@@ -1304,6 +1335,16 @@ async function main() {
           const { job, score, reasons } = next;
           const retryApproval=next.retry?.approval;
           const selectedApproval=retryApproval??approvedApplication(job);
+          if (strictRules) {
+            const review = currentFitReview(job, profile);
+            const reason = strictListingRejection(strictRules, job)
+              ?? (!review || review.score < config.rules.minScore ? 'No eligible match was confirmed under the current instructions.' : undefined)
+              ?? (selectedApproval?.email ? 'needs manual: Email application requires a written message.' : undefined);
+            if (reason) {
+              logOutcome({status:'skipped',jobId:job.id,title:job.title,company:job.company,url:job.url,reviewId:selectedApproval?.id,reason});
+              continue;
+            }
+          }
           const attemptMetadata=(outcome?:ApplyOutcome):TechnicalAttempt=>({job:{...job,
             ...(outcome?.applicationUrl?{applicationUrl:outcome.applicationUrl}:{})},runId:process.env.OWTOMATE_RUN_START_ID??'',
             ...(selectedApproval?{approval:{id:selectedApproval.id,revision:selectedApproval.revision}}:{})});
@@ -1320,7 +1361,7 @@ async function main() {
           // The matching stage resolves known aliases before either board's
           // applier starts. An unsuccessful earlier attempt leaves it eligible.
           releaseDuplicateReview = await duplicateReviews.enter(job);
-          if (applicationKeys(job).some(key => uncertainKeys.has(key))) {
+          if (duplicateSubmissionKeys(job).some(key => uncertainKeys.has(key))) {
             restoreReviewSlot(job, true);
             logOutcome({ status: 'skipped', jobId: job.id, title: job.title, company: job.company, url: job.url,
               reason: 'An earlier submission to this application destination is unconfirmed. Check its status before retrying.' });
@@ -1388,7 +1429,7 @@ async function main() {
             finalized = true;
             slot.finish(finalOutcome?.status === 'applied' || finalOutcome?.status === 'prepared');
             if (finalOutcome?.status === 'prepared') for (const key of applicationKeys(job)) preparedKeys.add(key);
-            if (finalOutcome?.submitPressed && finalOutcome.status !== 'applied') for (const key of applicationKeys(job)) uncertainKeys.add(key);
+            if (finalOutcome?.submitPressed && finalOutcome.status !== 'applied') for (const key of duplicateSubmissionKeys(job)) uncertainKeys.add(key);
             if (finalOutcome) recordUnconfirmedApplication(index, job, finalOutcome, score,
               job.fitReview?.evidence ?? reasons);
             releaseDuplicateReview?.();
@@ -1415,7 +1456,7 @@ async function main() {
             await showLiveActivity({ phase: preparingApplications()?'reviewing':'applying', detail: preparingApplications()?`Preparing the cover letter for ${job.title} at ${job.company}`:`${job.title} at ${job.company}` }, applicationPage);
             if (limitReached()) break;
             try {
-              const apply = () => measured('application', () => preparingApplications() ? prepareMatchedJob(job,profile,{page:applicationPage}) : approvedApplication(job)?.email
+              const apply = () => measured('application', () => preparingApplications() && !strictRules?.approvedAnswers.size ? prepareMatchedJob(job,profile,{page:applicationPage}) : approvedApplication(job)?.email
                 ? submitApprovedEmail(approvedApplication(job)!)
                 : adapter.apply(applicationPage, job, profile, { onFriction: () => {} }), { jobId: job.id, platform: platformId });
               const reserveDestination = (external: boolean) => (!external || config.allowExternalApply) && slot.beforeSubmit(external);

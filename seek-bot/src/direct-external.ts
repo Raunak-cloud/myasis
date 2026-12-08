@@ -7,6 +7,7 @@ import { applicationKeys } from './application-identity.js';
 import { reviewDuplicate } from './duplicate-review.js';
 import { assertExternalJobUrl, guardExternalNavigations } from './external-url.js';
 import { prepareMatchedJob } from './prepare-job.js';
+import { strictApplicationRules } from './strict-application-rules.js';
 import { runApplicationAgent } from './agent/loop.js';
 import { waitForApplicationSurface } from './agent/observe.js';
 import { outcomeFromRun } from './agent/outcome.js';
@@ -221,7 +222,7 @@ export async function runDirectExternalApplication(
   console.log(`Direct website job: ${job.title} @ ${job.company}`);
   let outcome: ApplyOutcome | undefined;
   try {
-    if(preparingApplications())outcome=await prepareMatchedJob(job,profile,{page});
+    if(preparingApplications() && !strictApplicationRules(config.aiInstructions)?.approvedAnswers.size)outcome=await prepareMatchedJob(job,profile,{page});
     else{
     const apply = () => (test?.runAgent ?? runApplicationAgent)({ page, job, profile, handoffNativePosting: true, log: (line: string) => console.log(line) });
     const run = await apply();

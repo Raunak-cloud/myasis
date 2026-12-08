@@ -18,6 +18,8 @@ import { roleFitProvenanceError, type FitProvenanceSources } from './role-fit.js
 import { fitProvenanceCatalog, fitProvenanceWireSchema, resolveFitProvenanceWire, type FitSourcePassage } from './fit-provenance.js';
 import { loadReviewVerdicts, verdictContext } from './review-verdicts.js';
 import { completedReview, reuseCompletedReview } from './completed-reviews.js';
+import { reviewContextFingerprint } from './review-cache.js';
+import { strictApplicationRules, strictListingRejection } from './strict-application-rules.js';
 import type { SavedFitAssessment, FitInstructionCheck } from './fit-assessment-types.js';
 export type { FitInstructionCheck } from './fit-assessment-types.js';
 
@@ -555,8 +557,9 @@ export async function rankJobsForReview(
   options: { batchSize?: number; concurrency?: number } = {},
 ): Promise<Map<string, ReviewPriority>> {
   const ranked = new Map<string, ReviewPriority>();
+  const reviewContext = strictApplicationRules(config.aiInstructions) ? reviewContextFingerprint(profile) : undefined;
   const unseen = jobs.filter(job => {
-    const prior = completedReview(job);
+    const prior = completedReview(job, reviewContext);
     if (!prior) return true;
     const reviewId = reviewKey(job);
     ranked.set(reviewId, {
@@ -624,7 +627,22 @@ export function assessFit(job: JobListing, profile: CandidateProfile): Promise<F
     if (duplicateReview.decision === 'duplicate') return Promise.resolve({duplicateReview,
       decision:'skip',shouldApply:false,matchScore:0,reason:duplicateReview.reason,
       evidence:[JSON.stringify(duplicateReview.evidence)],injectionSuspected:false} as FitAssessment);
-    return reuseCompletedReview(job, () => assessFitScoped(job, profile));
+    const strict = strictApplicationRules(config.aiInstructions);
+    if (!strict) return reuseCompletedReview(job, () => assessFitScoped(job, profile));
+    const reject = (reason: string): FitAssessment => ({
+      decision: 'skip', shouldApply: false, matchScore: 0, reason, evidence: [], injectionSuspected: false,
+    });
+    const mismatch = strictListingRejection(strict, job);
+    if (mismatch) return Promise.resolve(reject(mismatch));
+    return reuseCompletedReview(job, async () => {
+      const fit = await assessFitScoped(job, profile);
+      if (fit.shouldApply && (fit.instructionCheck?.violated !== false || fit.matchScore < config.rules.minScore
+        || fit.roleFitCheck?.alignment !== 'aligned'
+        || !fit.workArrangementCheck?.offered.some(arrangement => config.rules.workArrangements.includes(arrangement)))) {
+        return reject('The review did not establish a clear fit for the candidate’s strict requirements.');
+      }
+      return fit;
+    }, reviewContextFingerprint(profile));
   });
 }
 async function assessFitScoped(job: JobListing, profile: CandidateProfile): Promise<FitAssessment> {
@@ -668,6 +686,7 @@ Never revive those quotations as global restrictions, instruction conflicts, ski
 reasons to lower matchScore. A No answer about a specific old posting applies to that posting.
 ${config.aiInstructions.trim() ? 'Enforce the current requested work and standing instructions above; do not substitute a historical career.' : 'No standing instructions exist. Do not claim the candidate excludes any category of role based on historical quoted instructions.'}
 Evaluate suitability from the actual job requirements, candidate facts and current preferences.
+${strictApplicationRules(config.aiInstructions) ? 'Enforce the literal listed titles and experience exceptions. Do not expand the list by synonyms or seniority. Interpret the named exclusions against the actual primary duties, confirm that the required tools are core instead of preferred or incidental, and require evidence for an allowed location and work arrangement. When evidence is ambiguous, skip.' : ''}
 Return only the requested JSON.`;
   const reviewHistory = recentReviewFeedback();
   const priorOutcome = reviewHistory.get(JSON.stringify([job.id, job.title, job.company]));

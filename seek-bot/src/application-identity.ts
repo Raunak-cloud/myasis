@@ -1,6 +1,15 @@
 import type { AppliedRecord, JobListing } from './types.js';
 import { jobBoardForUrl } from './job-board-url.js';
 
+// Exact displayed company and title, with punctuation and ordinary legal suffixes normalized.
+export function companyTitleKey(job: Pick<JobListing, 'company' | 'title'>): string | undefined {
+  const clean = (value: string) => value.normalize('NFKC').toLowerCase().replace(/&/g, ' and ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const company = clean(job.company).replace(/\s+(?:pty ltd|pty limited|ltd|limited|incorporated|inc|llc)$/, '');
+  const title = clean(job.title);
+  return company && title ? JSON.stringify([company, title]) : undefined;
+}
+
 /** Preserve vacancy, tenant and routing parameters; omit attribution and
  * SEEK's per-candidate/job/session handoff token from identity only. Keep the
  * original browser URL intact for the employer's application-complete signal.

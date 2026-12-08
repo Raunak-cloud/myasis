@@ -1,3 +1,4 @@
+import { strictApplicationRules } from './strict-application-rules.js';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -87,6 +88,7 @@ export function reviewContextFingerprint(profile: CandidateProfile): string {
     // invalidates prior suitability decisions even when the CV is unchanged.
     keywords: config.keywords,
     instructions: config.aiInstructions,
+    ...(strictApplicationRules(config.aiInstructions) ? { strictStandingRulesVersion: 1 } : {}),
     excludedCompanies: config.excludedCompanies,
     rules: config.rules,
     search: config.search,

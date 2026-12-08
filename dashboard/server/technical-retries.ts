@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { query } from './db/index.js';
 import { claimApplicationReviews, releaseApplicationReviews } from './application-reviews.js';
 import { standaloneEmployerForm } from './external-job-url.js';
-import { applicationKeys, sameApplication } from '../../seek-bot/src/application-identity.js';
+import { applicationKeys, companyTitleKey, sameApplication } from '../../seek-bot/src/application-identity.js';
 import { listingAgeDays, passesListingAge } from '../../seek-bot/src/listing-age.js';
 import { matchingExcludedCompany } from '../../seek-bot/src/company-match.js';
 import { isExternalApplicationUrl } from '../../seek-bot/src/job-board-url.js';
@@ -156,7 +156,9 @@ export async function claimTechnicalRetries(userId:string,runId:string,count:num
       || external&&(!context.external || context.scope==='hosted' || employerSlots<=0)
       || context.scope!=='all'&&job.applicationMode&&job.applicationMode!=='unknown'&&job.applicationMode!==context.scope)continue;
     const aliases=applicationKeys(job);
-    if(aliases.some(key=>keys.has(key)) || applications.some(record=>sameApplication(record,job))
+    const companyTitle=companyTitleKey(job);
+    if(aliases.some(key=>keys.has(key)) || applications.some(record=>sameApplication(record,job)
+      || companyTitle && record.platform!==job.platform && companyTitleKey(record)===companyTitle)
       || holds.some(row=>applicationKeys(row.job).some(key=>aliases.includes(key))))continue;
     const saved=await query(`UPDATE technical_application_retries SET status='leased',last_run_id=$3,attempted_at=now(),updated_at=date_trunc('milliseconds',now())
       WHERE user_id=$1 AND job_key=$2 AND status='pending' AND failed_at=$4::timestamptz

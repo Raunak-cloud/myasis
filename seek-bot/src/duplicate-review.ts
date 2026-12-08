@@ -1,4 +1,6 @@
-import { sameApplication, applicationKeys } from './application-identity.js';
+import { sameApplication, applicationKeys, companyTitleKey } from './application-identity.js';
+import { config } from './config.js';
+import { strictApplicationRules } from './strict-application-rules.js';
 import { AppliedIndex } from './store.js';
 import type { AppliedRecord, JobListing } from './types.js';
 
@@ -9,22 +11,30 @@ export interface DuplicateReview {
   evidence?: { source: 'board' | 'history'; jobId: string; platform: string; url: string; appliedAt?: string };
 }
 
-/** The matching stage owns known-duplicate decisions. Use every confirmed
- * owner record, never a truncated model prompt or fuzzy company/title match.
- * A released/rejected attempt is not a confirmed application. */
-export function reviewDuplicate(job: JobListing, history: readonly AppliedRecord[]): DuplicateReview {
-  const keys = applicationKeys(job);
+/** The durable vacancy identifiers remain distinct from a submission rule:
+ * two listings can be separate IDs while sharing an exact company and title. */
+export function duplicateSubmissionKeys(job: JobListing): string[] {
+  const pair = companyTitleKey(job);
+  return [...applicationKeys(job), ...(pair ? ['company-title:' + pair] : [])];
+}
+export function reviewDuplicate(job: JobListing, history: readonly AppliedRecord[],
+  sameBoard = Boolean(strictApplicationRules(config.aiInstructions))): DuplicateReview {
+  const keys = duplicateSubmissionKeys(job);
   if (job.alreadyApplied) return {
     decision: 'duplicate', keys, reason: job.appliedNote || 'The job board confirms an earlier application to this role.',
     evidence: { source: 'board', jobId: job.id, platform: job.platform ?? 'seek', url: job.url },
   };
-  const record = history.find(record => sameApplication(record, job));
+  const exact = history.find(record => sameApplication(record, job));
+  const pair = companyTitleKey(job);
+  const record = exact ?? (pair ? history.find(row => (sameBoard || row.platform !== (job.platform ?? 'seek'))
+    && companyTitleKey(row) === pair) : undefined);
   return record ? {
     decision: 'duplicate', keys, reason: record.confirmationStatus === 'unconfirmed'
-      ? 'A previous send to this exact application is unconfirmed. Automatic retry is held to avoid sending a duplicate.'
-      : 'An application to this exact listing or application destination is already recorded.',
+      ? 'A previous send to this listing or company and job title is unconfirmed. Automatic retry is held to avoid sending a duplicate.'
+      : exact ? 'An application to this exact listing or application destination is already recorded.'
+        : 'An application to this company and job title is already recorded.',
     evidence: { source: 'history', jobId: record.jobId, platform: record.platform, url: record.applicationUrl ?? record.url, appliedAt: record.appliedAt },
-  } : { decision: 'clear', keys, reason: 'No confirmed application matches this listing or its known application destination.' };
+  } : { decision: 'clear', keys, reason: 'No recorded application matches this listing, destination or cross-board company and title.' };
 }
 
 /** Also used for direct/employer and approved Semi auto entry points. Refresh
@@ -41,7 +51,7 @@ export class DuplicateReviewQueue {
   private readonly active = new Map<string, Promise<void>>();
 
   async enter(job: JobListing): Promise<() => void> {
-    const keys = applicationKeys(job);
+    const keys = duplicateSubmissionKeys(job);
     for (;;) {
       const waiting = [...new Set(keys.flatMap(key => this.active.has(key) ? [this.active.get(key)!] : []))];
       if (waiting.length) { await Promise.all(waiting); continue; }

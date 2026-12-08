@@ -5,11 +5,18 @@ import { AppliedIndex, logOutcome, saveRunSummary, recordUnconfirmedApplication 
 import { countHealth } from './run-health.js';
 import { config } from './config.js';
 import { normaliseAttentionOutcome } from './blocked-questions.js';
+import { reviewCurrentDuplicate } from './duplicate-review.js';
+import { strictApplicationRules } from './strict-application-rules.js';
 import { runDeadline } from './run-deadline.js';
 
 /** Exact approved emails need neither a job-board session nor form reconstruction. */
 export async function runApprovedEmailBatch(drafts: PreparedApplication[]): Promise<boolean> {
   if (!drafts.length || !drafts.every(draft => draft.email)) return false;
+  if (strictApplicationRules(config.aiInstructions)?.approvedAnswers.size) {
+    for (const draft of drafts) logOutcome({status:'skipped',jobId:draft.job.id,reviewId:draft.id,title:draft.job.title,
+      company:draft.job.company,reason:'needs manual: Email application requires a written message.'});
+    return true;
+  }
   const browser = process.env.GMAIL_ACCESS_MODE === 'browser' ? await (await import('./browser.js')).launchBrowser() : null;
   try {
   const index = new AppliedIndex(); let applied = 0;
@@ -22,7 +29,7 @@ export async function runApprovedEmailBatch(drafts: PreparedApplication[]): Prom
     }
     const job = draft.job;
     console.log(`→ Applying: ${job.title} @ ${job.company}`);
-    if (index.hasApplication(job)) {
+    if (reviewCurrentDuplicate(job).decision === 'duplicate') {
       logOutcome({ status: 'already-applied', jobId: job.id, reviewId: draft.id, title: job.title, company: job.company, reason: 'An application to this role is already recorded.' });
       console.log('  Already submitted. No email sent.'); continue;
     }

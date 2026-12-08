@@ -28,15 +28,19 @@ test('matching checks the entire history, including records beyond model-context
   assert.equal(result.evidence?.source, 'history');
 });
 
-test('exact IDs and cross-board destinations block, while same-company roles and different vacancies remain eligible', () => {
+test('exact identifiers and cross-board company/title pairs block while other titles remain eligible', () => {
   assert.equal(reviewDuplicate(job, [prior]).decision, 'duplicate');
   const destination = 'https://employer.fixture.invalid/apply?job=7&tenant=one';
   const fromIndeed: JobListing = { ...job, id: 'indeed-key', platform: 'indeed', applicationUrl: destination + '&utm_source=indeed' };
   assert.equal(reviewDuplicate(fromIndeed, [{ ...prior, url: destination }]).decision, 'duplicate');
   assert.equal(reviewDuplicate(fromIndeed, [{ ...prior, applicationUrl: destination }]).decision, 'duplicate', 'retain the actual employer destination alongside the original board advert');
-  assert.equal(reviewDuplicate({ ...fromIndeed, applicationUrl: destination.replace('job=7', 'job=8') }, [{ ...prior, url: destination }]).decision, 'clear');
+  assert.equal(reviewDuplicate({ ...fromIndeed, title: 'Senior Developer', applicationUrl: destination.replace('job=7', 'job=8') }, [{ ...prior, url: destination }]).decision, 'clear');
   assert.equal(reviewDuplicate({ ...job, id: 'new-role', url: 'https://www.seek.com.au/job/new-role' }, [prior]).decision, 'clear');
-  assert.equal(reviewDuplicate({ ...job, platform: 'indeed', url: 'https://au.indeed.com/viewjob?jk=95337391' }, [prior]).decision, 'clear');
+  assert.equal(reviewDuplicate({ ...job, platform: 'indeed', url: 'https://au.indeed.com/viewjob?jk=95337391' }, [prior]).decision, 'duplicate');
+  assert.equal(reviewDuplicate({ ...fromIndeed, company: 'Other Company' }, [prior]).decision, 'clear');
+  const repeat = reviewDuplicate({ ...fromIndeed, company: '  FIXTURE PTY LTD ', title: 'developer' }, [prior]);
+  assert.equal(repeat.decision, 'duplicate');
+  assert.match(repeat.reason, /company and job title/);
 });
 
 test('board evidence is decisive even when the owner has no local application record', () => {
@@ -82,9 +86,10 @@ test('equivalent cross-board forms wait for a result while unrelated vacancies c
   const applicationUrl = 'https://employer.fixture.invalid/jobs/7';
   const release = await queue.enter({ ...job, applicationUrl });
   let secondEntered = false;
-  const second = queue.enter({ ...job, id: 'another-board-key', platform: 'indeed', applicationUrl })
+  const second = queue.enter({ ...job, id: 'another-board-key', platform: 'indeed', url: 'https://au.indeed.com/viewjob?jk=fixture',
+    applicationUrl: applicationUrl.replace('/7', '/9') })
     .then(release => { secondEntered = true; return release; });
-  const releaseOther = await queue.enter({ ...job, id: 'different-vacancy', applicationUrl: applicationUrl.replace('/7', '/8') });
+  const releaseOther = await queue.enter({ ...job, id: 'different-vacancy', title: 'Senior Developer', applicationUrl: applicationUrl.replace('/7', '/8') });
   assert.equal(secondEntered, false);
   releaseOther();
   release();
