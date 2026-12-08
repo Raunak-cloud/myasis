@@ -11,7 +11,7 @@ import type { FormField, JobListing, CandidateProfile } from './types.js';
 
 const instructions = [
   'GOAL', 'Apply only where SQL, Power BI and data modelling are core to the job.',
-  'STEP 1: HARD EXCLUDES', 'Skip general Business Analyst roles.',
+  'STEP 1: HARD EXCLUDES', 'Skip general Business Analyst roles.', '- Any title containing "Specialist".',
   'STEP 2: TITLE MUST MATCH ONE OF THESE', 'Senior Data Analyst; Senior BI Analyst;',
   'Senior Analytics Consultant; Analytics Manager, Analytics Engineer',
   'Titles without "Senior" or "Lead" are allowed ONLY for: Business Intelligence',
@@ -32,10 +32,17 @@ test('exact titles, multiline lists, explicit exceptions and core stack',()=>{
   assert.equal(strictApplicationRules('Prefer remote'), undefined);
   assert.equal(strictTitleRejection(rules,'Senior BI Analyst'), undefined);
   assert.equal(strictTitleRejection(rules,'Analytics Engineer'), undefined);
-  for (const title of ['Reporting & Analytics Manager','Data Solutions Lead - Snowflake','Data Analyst','Senior BI Specialist']) {
-    assert.match(strictTitleRejection(rules,title)!, /exact allowed list/);
+  for (const title of ['Senior Data Analyst - Finance Data', 'Senior Data Analyst – Finance Data',
+    'Senior Data Analyst (Finance Data)', 'Senior Data Analyst(Finance Data)', 'Senior Data Analyst: Finance Data', 'Senior Data Analyst | Finance Data']) {
+    assert.equal(strictTitleRejection(rules,title), undefined);
   }
-  assert.equal(strictListingRejection(rules,{...job,title:'Business Intelligence Analyst'}),undefined);
+  for (const title of ['Reporting & Analytics Manager','Data Solutions Lead - Snowflake','Data Analyst','Data Analyst - Senior Data Analyst']) {
+    assert.match(strictTitleRejection(rules,title)!, /approved title list/);
+  }
+  assert.match(strictTitleRejection(rules, 'Senior Data Analyst - Specialist')!, /explicitly excluded/);
+  assert.match(strictTitleRejection(rules, 'Senior Data Analyst - Specialists')!, /explicitly excluded/);
+  assert.equal(strictListingRejection(rules,{...job,title:'Business Intelligence Analyst - Reporting'}),undefined);
+  assert.match(strictListingRejection(rules,{...job,title:'Business Intelligence Analyst - Reporting',description:job.description!.replace('5 years','2 years')})!,/minimum experience/);
   assert.match(strictListingRejection(rules,{...job,title:'Reporting Analyst',description:job.description!.replace('5 years','2 years')})!,/minimum experience/);
   assert.match(strictListingRejection(rules,{...job,description:'SQL and Snowflake data modelling'})!,/all three/);
 });
@@ -67,7 +74,7 @@ test('a changed policy cannot reuse a completed match and an out-of-list cached 
       const different={...job,title:'Data Solutions Lead - Snowflake'};
       const result=await assessFit(different,{} as CandidateProfile);
       assert.equal(result.shouldApply,false);
-      assert.match(result.reason,/exact allowed list/);
+      assert.match(result.reason,/approved title list/);
     });
   }finally{config.aiInstructions=previous;rmSync(dir,{recursive:true,force:true});}
 });

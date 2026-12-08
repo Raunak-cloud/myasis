@@ -5,6 +5,7 @@ export interface StrictApplicationRules {
   experienceTitles: Set<string>;
   minimumYears: number;
   coreDataTools: boolean;
+  excludedTitleWords: string[];
   approvedAnswers: Map<string, string>;
 }
 
@@ -42,15 +43,26 @@ export function strictApplicationRules(instructions: string): StrictApplicationR
     experienceTitles: new Set((optional?.[1] ?? '').split(/[,;]/).map(normal).filter(Boolean)),
     minimumYears: Number(optional?.[2] ?? 0),
     coreDataTools: /SQL,\s*Power BI\s+and\s+data modelling are core/i.test(instructions),
+    excludedTitleWords: [...instructions.matchAll(/Any title containing\s+["“]([^"”\r\n]+)["”]/gi)]
+      .map(match => normal(match[1])).filter(Boolean),
     approvedAnswers,
   };
 }
 
+/** A publisher's descriptive suffix can follow an approved role only at a
+ * title separator. Keep the original title for the duties/exclusions review. */
+function approvedTitle(rules: StrictApplicationRules, title: string): string | undefined {
+  const keys = [normal(title), ...Array.from(title.matchAll(/\s+-\s+|[–—:|]|\s*\(/g),
+    separator => normal(title.slice(0, separator.index))).reverse()];
+  return keys.find(key => rules.titles.has(key) || rules.experienceTitles.has(key));
+}
+
 export function strictTitleRejection(rules: StrictApplicationRules, title: string): string | undefined {
-  const key = normal(title);
-  if (!rules.titles.has(key) && !rules.experienceTitles.has(key)) {
-    return 'The title is outside the candidate’s exact allowed list.';
+  const fullTitle = normal(title);
+  if (rules.excludedTitleWords.some(phrase => fullTitle.includes(phrase))) {
+    return 'The title contains an explicitly excluded term.';
   }
+  if (!approvedTitle(rules, title)) return 'The title does not match the candidate’s approved title list.';
 }
 
 export function strictListingRejection(rules: StrictApplicationRules, job: JobListing): string | undefined {
@@ -58,7 +70,7 @@ export function strictListingRejection(rules: StrictApplicationRules, job: JobLi
   if (title) return title;
   const description = job.description ?? '';
   if (!description.trim()) return 'The employer description is unavailable for checking the candidate’s strict requirements.';
-  if (rules.experienceTitles.has(normal(job.title))) {
+  if (rules.experienceTitles.has(approvedTitle(rules, job.title)!)) {
     const years = [...description.matchAll(/(\d+)\s*(?:\+|[-–]\s*\d+)?\s+years?(?:[’']| of)?\s+(?:(?:relevant|professional|demonstrated|proven|hands-on|working|practical)\s+)*(?:experience|working)/gi)];
     if (!years.some((match) => Number(match[1]) >= rules.minimumYears)) {
       return 'The listing does not establish the required minimum experience for this title.';

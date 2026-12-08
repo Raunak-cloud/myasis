@@ -686,7 +686,7 @@ Never revive those quotations as global restrictions, instruction conflicts, ski
 reasons to lower matchScore. A No answer about a specific old posting applies to that posting.
 ${config.aiInstructions.trim() ? 'Enforce the current requested work and standing instructions above; do not substitute a historical career.' : 'No standing instructions exist. Do not claim the candidate excludes any category of role based on historical quoted instructions.'}
 Evaluate suitability from the actual job requirements, candidate facts and current preferences.
-${strictApplicationRules(config.aiInstructions) ? 'Enforce the literal listed titles and experience exceptions. Do not expand the list by synonyms or seniority. Interpret the named exclusions against the actual primary duties, confirm that the required tools are core instead of preferred or incidental, and require evidence for an allowed location and work arrangement. When evidence is ambiguous, skip.' : ''}
+${strictApplicationRules(config.aiInstructions) ? 'Require a listed base title or a listed experience exception. A descriptive qualifier after a title separator does not change an approved base title. Do not expand the list by synonyms or seniority. Interpret the named exclusions against the full title, including any qualifier, and the actual primary duties, confirm that the required tools are core instead of preferred or incidental, and require evidence for an allowed location and work arrangement. When evidence is ambiguous, skip.' : ''}
 Return only the requested JSON.`;
   const reviewHistory = recentReviewFeedback();
   const priorOutcome = reviewHistory.get(JSON.stringify([job.id, job.title, job.company]));
