@@ -66,8 +66,12 @@ test('durable technical backlog preserves approvals, isolates owners, respects c
   const duplicate=listing('duplicate');await rememberTechnicalAttempt('1',error(duplicate),directory);
   await client.query('INSERT INTO applications VALUES(1,$1,\'seek\',\'Analyst\',\'Fixture\',\'Sydney\',$2,NULL,NULL)',[duplicate.id,duplicate.url]);
 
+  const crossBoardRepeat=listing('repeat-board',{platform:'indeed',url:'https://au.indeed.com/viewjob?jk=fixture'});
+  await rememberTechnicalAttempt('1',error(crossBoardRepeat),directory);
+
   const rows=await claimTechnicalRetries('1','200',10,context);
   assert.deepEqual(rows.map(x=>x.job.id).sort(),['approved','ordinary']);
+  assert.equal((await client.query("SELECT status FROM technical_application_retries WHERE user_id=1 AND job_key='indeed:repeat-board'")).rows[0].status,'pending','a cross-board company/title repeat is never claimed');
   assert.equal(await state('employer-quota'),'pending','jobs outside the remaining employer-site allowance stay queued');
   assert.deepEqual(rows.find(x=>x.approval)?.approval,draft,'resume, letter, answers and revision are preserved exactly');
   assert.equal((await client.query('SELECT credit_consumed FROM application_reviews WHERE id=$1',[draft.id])).rows[0].credit_consumed,true);
@@ -114,7 +118,7 @@ test('durable technical backlog preserves approvals, isolates owners, respects c
   await finishTechnicalRetryLeases('1','300',directory);
   assert.equal(await state(interrupted.id),'held','a newer unfinished live trace cannot fall back to an older no-send terminal trace');
   assert.equal(await state(startedOnly.id),'held','a started attempt without a final trace is held after an interruption');
-  const publicJobs=['lever','other-form'].map(platform=>({...listing(platform),platform,url:`https://careers.fixture.invalid/jobs/${platform}`}));
+  const publicJobs=['lever','other-form'].map(platform=>({...listing(platform,{title:'Analyst '+platform}),platform,url:`https://careers.fixture.invalid/jobs/${platform}`}));
   for(const job of publicJobs)await rememberTechnicalAttempt('1',error(job),directory);
   await rememberTechnicalAttempt('1',error({...listing('disguised'),platform:'unknown-form',url:'https://www.seek.com.au/job/95593975'}),directory);
   const publicRetries=(scope:string,external:boolean,externalRemaining:number)=>claimTechnicalRetries('1','300',5,{
