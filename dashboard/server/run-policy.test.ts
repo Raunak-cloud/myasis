@@ -64,7 +64,7 @@ const intensive = applyRunPolicy({ ...saved, MIN_SCORE: '70' }, intensivePolicy,
 check('Intensive accounts keep their fine tuning', intensive.MIN_SCORE === '70');
 check('Intensive live runs keep the saved prompt', intensive.AI_INSTRUCTIONS_B64 === saved.AI_INSTRUCTIONS_B64);
 check('removed target roles cannot influence Intensive runs', intensive.TARGET_ROLE === '');
-check('Get Owtomated runs assess 300 jobs', intensive.MAX_EVALUATIONS === '300');
+check('Get Owtomated runs assess up to 500 jobs', intensive.MAX_EVALUATIONS === '500');
 
 for (const trigger of ['manual', 'auto'] as const) {
   check(`admin ${trigger} runs default to 300 reviews`,
@@ -89,7 +89,7 @@ check('Active Search listing-age settings also stop at 30 days', applyRunPolicy(
 const standardAuto = applyRunPolicy(saved, freePolicy, 'auto');
 check('Free runs assess up to 300 jobs', standardAuto.MAX_EVALUATIONS === '300');
 check('Free first-run policy also assesses up to 300 jobs', standardManual.MAX_EVALUATIONS === '300');
-check('Essential runs assess 25 jobs', applyRunPolicy(saved, essentialPolicy, 'auto').MAX_EVALUATIONS === '25');
+check('Essential runs assess up to 300 jobs', applyRunPolicy(saved, essentialPolicy, 'auto').MAX_EVALUATIONS === '300');
 const adminAuto = applyRunPolicy({ ...saved, MAX_EVALUATIONS: '100' }, adminPolicy, 'auto');
 check('admin scheduled runs keep their review limit and the global daily ceiling', adminAuto.MAX_EVALUATIONS === '100' && adminAuto.MAX_APPS_PER_DAY === '100');
 check('admin scheduled runs keep their own match threshold', adminAuto.MIN_SCORE === saved.MIN_SCORE);
@@ -98,7 +98,7 @@ const jobSearchAuto = applyRunPolicy(saved, jobSearchPolicy, 'auto');
 const activeFiltered = applyRunPolicy({ ...saved, MIN_SCORE: '88' }, jobSearchPolicy, 'auto');
 check('Free runs stay on SEEK', scheduled.PLATFORMS === 'seek');
 check('Active Search runs use SEEK and Indeed', jobSearchAuto.PLATFORMS === 'seek,indeed');
-check('Active Search runs assess 70 jobs', jobSearchAuto.MAX_EVALUATIONS === '70');
+check('Active Search runs assess up to 300 jobs', jobSearchAuto.MAX_EVALUATIONS === '300');
 for(const trigger of ['manual','auto'] as const){
   const limited=applyRunPolicy({...saved,MAX_APPS_PER_DAY:'999'},jobSearchPolicy,trigger);
   check(`Active Search ${trigger} cannot exceed 50 daily applications`,limited.MAX_APPS_PER_DAY==='50'&&limited.MAX_APPS_PER_RUN==='50');
@@ -149,7 +149,9 @@ check('editable plans expose a 60% minimum', activeEntitlements.scheduledMinScor
 check('Active Search derives a 50-application daily cap',activeEntitlements.maxApplicationsPerDay===50);
 check('Get Owtomated derives a 100-application daily cap',intensiveEntitlements.maxApplicationsPerDay===100);
 check('Free and Essential expose the 60% minimum', freeEntitlements.scheduledMinScore === 60 && essentialEntitlements.scheduledMinScore === 60);
-check('Essential allows two runs and 50 reviews per day', essentialEntitlements.autoRunsPerDay === 2 && essentialEntitlements.scheduledJobsPerDay === 50);
+check('Essential allows two runs and up to 600 reviews per day', essentialEntitlements.autoRunsPerDay === 2 && essentialEntitlements.evaluationsPerRun === 300 && essentialEntitlements.scheduledJobsPerDay === 600);
+check('Active Search allows three runs and up to 900 reviews per day', activeEntitlements.autoRunsPerDay === 3 && activeEntitlements.evaluationsPerRun === 300 && activeEntitlements.scheduledJobsPerDay === 900);
+check('Get Owtomated allows three runs and up to 1500 reviews per day', intensiveEntitlements.autoRunsPerDay === 3 && intensiveEntitlements.evaluationsPerRun === 500 && intensiveEntitlements.scheduledJobsPerDay === 1500);
 for (const plan of [freeEntitlements, essentialEntitlements, intensiveEntitlements]) {
   check(`${plan.autoRunsPerDay}-run customers cannot bypass scheduled spacing with a direct manual start`, runControlRefusal('manual', plan)?.status === 403);
   check(`${plan.autoRunsPerDay}-run customers can confirm prepared applications after their run allowance is used`, runControlRefusal('manual', { ...plan, autoRunsUsedToday: plan.autoRunsPerDay }, true) === null);
@@ -192,7 +194,7 @@ check('a review override holds for an admin\'s scheduled runs too', adminOverrid
 
 // What a manual run posts goes through the plan, not around it.
 const posted = applyRunPolicy({ ...saved, MAX_EVALUATIONS: '40', PLATFORMS: 'seek' }, intensivePolicy, 'manual');
-check('a posted evaluation count cannot lower or raise Get Owtomated', posted.MAX_EVALUATIONS === '300');
+check('a posted evaluation count cannot lower or raise Get Owtomated', posted.MAX_EVALUATIONS === '500');
 check('a posted default board list still includes the Indeed an Intensive Pass pays for', posted.PLATFORMS === 'seek,indeed,greenhouse,workday');
 
 // A board list the account picked is used exactly as picked (Rinu Thapa unticked Indeed and got it anyway, 5 Oct).
@@ -221,9 +223,9 @@ check('Get Owtomated and admin have full employer-source access, and legacy Free
 const said = (plan: keyof typeof PLAN_PRESENTATION) => PLAN_PRESENTATION[plan].features.join(' | ');
 check('Active Search and Get Owtomated advertise the editable 60-100% range', ['job-search-pass', 'intensive-pass'].every(plan => said(plan as keyof typeof PLAN_PRESENTATION).includes('Choose your minimum match score: 60% to 100%')));
 check('Free says the scheduled run and reviews it gets', said('free').includes('1 scheduled run each day') && said('free').includes(`up to ${PLAN_LIMITS.free.evaluationsPerRun} jobs`));
-check('Essential says it gets two scheduled runs', said('essential-pass').includes('2 scheduled runs each day'));
+check('Essential says it gets two scheduled runs and up to 300 reviews per run', said('essential-pass').includes('2 scheduled runs each day') && said('essential-pass').includes('up to 300 jobs'));
 check('Active Search says the scheduled runs and reviews it gets', said('job-search-pass').includes(`Up to ${automaticRunsPerDay('standard', 'active')} scheduled runs`) && said('job-search-pass').includes(`up to ${PLAN_LIMITS['job-search-pass'].evaluationsPerRun} jobs`));
-check('Get Owtomated says scheduled runs, both modes, 300 reviews and no separate employer-site limit', said('intensive-pass').includes('Up to 3 scheduled runs') && said('intensive-pass').includes('Semi auto') && said('intensive-pass').includes('up to 300 jobs') && said('intensive-pass').includes('No separate employer-site limit'));
+check('Get Owtomated says scheduled runs, both modes, 500 reviews and no separate employer-site limit', said('intensive-pass').includes('Up to 3 scheduled runs') && said('intensive-pass').includes('Semi auto') && said('intensive-pass').includes('up to 500 jobs') && said('intensive-pass').includes('No separate employer-site limit'));
 check('no plan says each month', !Object.values(PLAN_PRESENTATION).some((plan) => plan.features.some((feature) => /each month|a month|monthly/i.test(feature))));
 
 

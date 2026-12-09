@@ -4,8 +4,11 @@ export const USER_RUN_LIMITS = {
   MAX_APPS_PER_DAY: 100,
 } as const;
 
-/** Get Owtomated's per-run allowance and the default for administrators. */
-export const EXTENDED_JOB_REVIEW_LIMIT = 300;
+/** Default for Free, Essential Pass, Active Search and administrators. */
+export const DEFAULT_JOB_REVIEW_LIMIT = 300;
+
+/** Get Owtomated's allowance and the standard worker ceiling. */
+export const EXTENDED_JOB_REVIEW_LIMIT = 500;
 
 /** Administrator-approved discovery limits for an individual bonus run. */
 export const BONUS_DISCOVERY_LIMITS = { titles: 20, reviews: 1000, minutes: 120 } as const;

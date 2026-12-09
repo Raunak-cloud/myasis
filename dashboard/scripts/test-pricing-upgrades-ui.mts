@@ -100,6 +100,9 @@ try {
       const tips = row.querySelectorAll('.field-info[role="button"]');
       return tips.length === 1 && tips[0].textContent?.trim() === '?' && (tips[0].getAttribute('aria-label')?.length ?? 0) > 20;
     })), 'every plan detail includes one labelled question mark');
+    for (const [plan, reviews] of [['Free', 300], ['Essential Pass', 300], ['Active Search', 300], ['Get Owtomated', 500]] as const) {
+      assert.match(await card(plan).innerText(), new RegExp('Reviews up to ' + reviews + ' jobs/run'));
+    }
     const reviewHelp = free.getByRole('button', { name: /^Reviews up to 300 jobs\/run/ });
     await reviewHelp.scrollIntoViewIfNeeded();
     if (width <= 600) await reviewHelp.tap();

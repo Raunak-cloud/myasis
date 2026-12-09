@@ -36,14 +36,15 @@ test('ordinary runners can use the complete daily allowance without the old ten-
   assert.deepEqual(JSON.parse(output.trim().split('\n').at(-1)!), [100,100]);
 });
 
-test('the worker enforces the 300-review limit, with the existing sponsored and admin allowances', () => {
+test('the worker enforces the 500-review limit, with the existing sponsored and admin allowances', () => {
   const source = `import {config} from ${JSON.stringify(new URL('./config.js', import.meta.url).href)};
     console.log(JSON.stringify([String(config.limits.maxEvaluations),config.limits.maxApplicationsPerRun,config.limits.maxApplicationsPerDay]));`;
   for (const [admin, marker, reviews, expected] of [
     ['false', '', '300', '300'],
-    ['false', '', '999', '300'],
+    ['false', '', '500', '500'],
+    ['false', '', '999', '500'],
     ['false', '400', '999', '400'],
-    ['false', '401', '999', '300'],
+    ['false', '401', '999', '500'],
     ['true', '', 'invalid', '300'],
     ['true', '', 'none', 'Infinity'],
   ]) {

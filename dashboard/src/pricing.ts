@@ -1,4 +1,4 @@
-import { EXTENDED_JOB_REVIEW_LIMIT, USER_RUN_LIMITS } from '../../seek-bot/src/run-limits.js';
+import { DEFAULT_JOB_REVIEW_LIMIT, EXTENDED_JOB_REVIEW_LIMIT, USER_RUN_LIMITS } from '../../seek-bot/src/run-limits.js';
 import {SEEK_CONNECTION_APPLICATIONS} from './free-trial.js';
 
 export const FREE_APPLICATIONS = 5;
@@ -33,9 +33,9 @@ export const PASS_PLAN_KEYS = ['essential-pass', 'job-search-pass', 'intensive-p
 export type PassPlanKey = typeof PASS_PLAN_KEYS[number];
 
 export const PLAN_LIMITS = {
-  free: { autoRunsPerDay: 1, evaluationsPerRun: 300 },
-  'essential-pass': { autoRunsPerDay: 2, evaluationsPerRun: 25 },
-  'job-search-pass': { autoRunsPerDay: 3, evaluationsPerRun: 70, applicationsPerDay: 50 },
+  free: { autoRunsPerDay: 1, evaluationsPerRun: DEFAULT_JOB_REVIEW_LIMIT },
+  'essential-pass': { autoRunsPerDay: 2, evaluationsPerRun: DEFAULT_JOB_REVIEW_LIMIT },
+  'job-search-pass': { autoRunsPerDay: 3, evaluationsPerRun: DEFAULT_JOB_REVIEW_LIMIT, applicationsPerDay: 50 },
   'intensive-pass': { autoRunsPerDay: 3, evaluationsPerRun: EXTENDED_JOB_REVIEW_LIMIT },
 } as const;
 

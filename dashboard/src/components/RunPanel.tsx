@@ -11,7 +11,7 @@ import { ResumeSourceNote } from './ResumeSourceNote';
 import { FieldLabel, InfoTip } from './FieldLabel';
 import { AUSTRALIAN_CITIES, decodeSettingText, encodeSettingText, matchThresholdError } from '../runSettings';
 import { CUSTOM_MIN_SCORE, MAX_MATCH_SCORE } from '../pricing';
-import { EXTENDED_JOB_REVIEW_LIMIT, USER_RUN_LIMITS, userRunLimitError } from '../../../seek-bot/src/run-limits.js';
+import { DEFAULT_JOB_REVIEW_LIMIT, USER_RUN_LIMITS, userRunLimitError } from '../../../seek-bot/src/run-limits.js';
 import { SearchTermsGenerator } from './SearchTermsGenerator';
 import { TermsInput } from './TermsInput';
 import { EmployerSourceEditor } from './EmployerSourceEditor';
@@ -379,7 +379,7 @@ export function RunPanel({
    * admin can edit the review limit unless it was set against the account.
    */
   const forcedEvaluations = isAdmin ? entitlements?.evaluationsPerRun ?? null : null;
-  const val = (k: string, d = optionalLimit(k) ? String(EXTENDED_JOB_REVIEW_LIMIT) : RUN_DEFAULTS[k] ?? '') => {
+  const val = (k: string, d = optionalLimit(k) ? String(DEFAULT_JOB_REVIEW_LIMIT) : RUN_DEFAULTS[k] ?? '') => {
     const value = edits[k] ?? settings[k] ?? d;
     if (k === 'MAX_APPS_PER_DAY' && edits[k] === undefined && (!value.trim() || value === 'none')) return String(USER_RUN_LIMITS.MAX_APPS_PER_DAY);
     return optionalLimit(k) && value === 'none' ? '' : value;

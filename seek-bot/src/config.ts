@@ -5,7 +5,7 @@ import dotenv from 'dotenv';
 import type { CandidateProfile } from './types.js';
 import { applicationModelEnvironment } from './application-model.js';
 import { APPLICATION_BUDGET_DEFAULTS } from './application-budget.js';
-import { BONUS_DISCOVERY_LIMITS, EXTENDED_JOB_REVIEW_LIMIT, USER_RUN_LIMITS, boundedUserRunLimit, dailyApplicationLimit } from './run-limits.js';
+import { BONUS_DISCOVERY_LIMITS, DEFAULT_JOB_REVIEW_LIMIT, EXTENDED_JOB_REVIEW_LIMIT, USER_RUN_LIMITS, boundedUserRunLimit, dailyApplicationLimit } from './run-limits.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '..');
@@ -255,7 +255,7 @@ export const config = {
       extendedBonusDiscovery ? BONUS_DISCOVERY_LIMITS.reviews
         : process.env.OPERATOR_MAX_EVALUATIONS === '400' ? 400 : EXTENDED_JOB_REVIEW_LIMIT,
       process.env.MAX_EVALUATIONS,
-      adminUnlimited ? EXTENDED_JOB_REVIEW_LIMIT : 40,
+      adminUnlimited ? DEFAULT_JOB_REVIEW_LIMIT : 40,
     ),
     maxApplicationsPerDay: dailyApplicationLimit(process.env.MAX_APPS_PER_DAY),
     /**

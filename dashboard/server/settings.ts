@@ -5,7 +5,7 @@ import { query } from './db/index.js';
 import { upsertSettingRow } from './db/records.js';
 import { limitSearchTerms } from '../src/search-limits.js';
 import { validateCoverLetterInstructions } from '../../seek-bot/src/cover-letter-policy.js';
-import { EXTENDED_JOB_REVIEW_LIMIT, USER_RUN_LIMITS } from '../../seek-bot/src/run-limits.js';
+import { DEFAULT_JOB_REVIEW_LIMIT, EXTENDED_JOB_REVIEW_LIMIT, USER_RUN_LIMITS } from '../../seek-bot/src/run-limits.js';
 
 /**
  * Per-run search/apply preferences (job titles, work arrangement, run
@@ -140,7 +140,7 @@ export async function runSettingsSnapshotForUser(
   const out: Record<string, string> = {};
   for (const key of KEEP_SETTINGS_KEYS) {
     const fallback = options.unlimited && key === 'MAX_EVALUATIONS'
-      ? String(EXTENDED_JOB_REVIEW_LIMIT) : RUN_SETTING_DEFAULTS[key] ?? '';
+      ? String(DEFAULT_JOB_REVIEW_LIMIT) : RUN_SETTING_DEFAULTS[key] ?? '';
     const value = saved[key] ?? fallback;
     // Review limits can be overridden. Listing age, selected
     // daily caps, search terms and pages stay bounded for everyone.
