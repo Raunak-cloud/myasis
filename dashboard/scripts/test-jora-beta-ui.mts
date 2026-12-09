@@ -57,17 +57,18 @@ const browser = await chromium.launch({ headless: true, chromiumSandbox: true,
 async function checkJobSourcesLayout(sidebar: import('../../seek-bot/node_modules/patchright/index.js').Locator) {
   const layout = await sidebar.evaluate(el => {
     const tiles = [...el.querySelectorAll('.nav-board-brand')].map(tile => {
-      const { x, y } = tile.getBoundingClientRect();
-      return { x, y };
+      const { x, y, height, right } = tile.getBoundingClientRect();
+      const dot = tile.querySelector('.nav-dot')!.getBoundingClientRect();
+      return { x, y, height, dotInset: right - dot.right, dotOffset: dot.top - y };
     });
     const legible = [...el.querySelectorAll('.nav-board-brands img')].every(img => {
       const { width, height } = img.getBoundingClientRect();
       return width >= 48 && height >= 20;
     });
     const employer = el.querySelector('.nav-employer-sites')!;
-    const label = employer.querySelector('.employer-sites-label')!.getBoundingClientRect();
+    const label = employer.querySelector('.employer-sites-label > span')!.getBoundingClientRect();
     const status = employer.querySelector('.nav-dot')!.getBoundingClientRect();
-    return { tiles, legible, labelFits: label.right <= status.left, fits: el.scrollWidth <= el.clientWidth,
+    return { tiles, legible, labelFits: status.left - label.right >= 3, fits: el.scrollWidth <= el.clientWidth,
       height: el.getBoundingClientRect().height };
   });
   assert.equal(layout.tiles.length, 4);
@@ -76,7 +77,9 @@ async function checkJobSourcesLayout(sidebar: import('../../seek-bot/node_module
     'All four sources share a two-row grid');
   assert.ok(topLeft.x === bottomLeft.x && topRight.x === bottomRight.x && topLeft.x < topRight.x,
     'Employer sites aligns with the board tiles');
-  assert.ok(layout.labelFits && layout.fits && layout.height <= 105, 'Sources fit without clipping the employer label');
+  assert.ok(layout.tiles.every(tile => tile.height === topLeft.height && tile.dotInset === topLeft.dotInset
+    && Math.abs(tile.dotOffset - topLeft.dotOffset) < 0.5), 'Tiles and status dots align across both rows');
+  assert.ok(layout.labelFits && layout.fits && layout.height <= 112, 'Sources fit without clipping the employer label');
   assert.ok(layout.legible, 'Board logos stay legible');
 }
 async function employerPreference(page:import('../../seek-bot/node_modules/patchright/index.js').Page){
@@ -139,7 +142,17 @@ try {
     for(const board of ['seek','indeed','jora'])assert.equal(await sidebar.locator(`img[src="/platforms/${board}.svg"]`).count(),1);
     await page.waitForFunction(()=>[...document.querySelectorAll('.nav-board-brands img')].every(n=>(n as HTMLImageElement).complete&&(n as HTMLImageElement).naturalWidth>0));
     await checkJobSourcesLayout(sidebar);
-    if(plan==='active')await sidebar.screenshot({path:resolve(output,'compact-sources-desktop.png'),animations:'disabled'});
+    if (plan === 'active') {
+      const theme = page.getByRole('group', { name: 'Theme' });
+      for (const mode of ['Light', 'Dark']) {
+        await theme.getByRole('button', { name: mode, exact: true }).click();
+        const value = mode.toLowerCase();
+        await page.locator(`html[data-theme="${value}"]`).waitFor({ state: 'attached' });
+        await checkJobSourcesLayout(sidebar);
+        await sidebar.screenshot({ path: resolve(output, `compact-sources-${value}.png`), animations: 'disabled' });
+      }
+      await theme.getByRole('button', { name: 'Light', exact: true }).click();
+    }
     await sidebar.click();
     let dialog = page.getByRole('dialog',{name:'Job sources',exact:true});
     let row = dialog.locator('.boards-row').filter({has:page.getByRole('img',{name:'Jora',exact:true})});

@@ -461,14 +461,25 @@ export default function App() {
                   aria-label="Job sources: manage connections and employer-site applications."
                   title="Manage job-board connections and employer-site applications."
                 >
-                  <span className="nav-row-main">
+                  <span className="nav-sources-heading">
                     <span className="nav-row-title">Job sources</span>
-                    <span className="nav-board-brands">
-                      {visibleJobBoards(boards, entitlements?.joraSignIn === true, entitlements?.indeedApplications === true).map(board=><span className="nav-board-brand" key={board}><BoardBrand board={board} compact/><span className={`nav-dot ${boards[board]?.signedIn?'on':'off'}`} aria-hidden="true"/></span>)}
-                      <span className="nav-board-brand nav-employer-sites"><EmployerSitesLabel/><span className={`nav-dot ${boards.employerApplicationsEnabled===false?'off':'on'}`} aria-hidden="true"/></span>
+                    <svg className="nav-row-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+                  </span>
+                  <span className="nav-board-brands">
+                    {visibleJobBoards(boards, entitlements?.joraSignIn === true, entitlements?.indeedApplications === true).map(board => {
+                      const connected = boards[board]?.signedIn;
+                      return (
+                        <span className="nav-board-brand" key={board} title={connected ? 'Connected' : 'Not connected'}>
+                          <BoardBrand board={board} compact />
+                          <span className={`nav-dot ${connected ? 'on' : 'off'}`} aria-hidden="true" />
+                        </span>
+                      );
+                    })}
+                    <span className="nav-board-brand nav-employer-sites" title={boards.employerApplicationsEnabled === false ? 'Employer sites off' : 'Employer sites on'}>
+                      <EmployerSitesLabel />
+                      <span className={`nav-dot ${boards.employerApplicationsEnabled === false ? 'off' : 'on'}`} aria-hidden="true" />
                     </span>
                   </span>
-                  <svg className="nav-row-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
                 </button>
               )}
 
