@@ -33,7 +33,7 @@ export const PASS_PLAN_KEYS = ['essential-pass', 'job-search-pass', 'intensive-p
 export type PassPlanKey = typeof PASS_PLAN_KEYS[number];
 
 export const PLAN_LIMITS = {
-  free: { autoRunsPerDay: 1, evaluationsPerRun: 30 },
+  free: { autoRunsPerDay: 1, evaluationsPerRun: 300 },
   'essential-pass': { autoRunsPerDay: 2, evaluationsPerRun: 25 },
   'job-search-pass': { autoRunsPerDay: 3, evaluationsPerRun: 70, applicationsPerDay: 50 },
   'intensive-pass': { autoRunsPerDay: 3, evaluationsPerRun: EXTENDED_JOB_REVIEW_LIMIT },

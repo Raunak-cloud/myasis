@@ -100,7 +100,7 @@ try {
       const tips = row.querySelectorAll('.field-info[role="button"]');
       return tips.length === 1 && tips[0].textContent?.trim() === '?' && (tips[0].getAttribute('aria-label')?.length ?? 0) > 20;
     })), 'every plan detail includes one labelled question mark');
-    const reviewHelp = free.getByRole('button', { name: /^Reviews up to 30 jobs\/run/ });
+    const reviewHelp = free.getByRole('button', { name: /^Reviews up to 300 jobs\/run/ });
     await reviewHelp.scrollIntoViewIfNeeded();
     if (width <= 600) await reviewHelp.tap();
     else await reviewHelp.press('Enter');
