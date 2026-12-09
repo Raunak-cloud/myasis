@@ -1022,8 +1022,9 @@ a:focus-visible,
 .nav-board-brand .nav-dot { flex: none; width: 6px; height: 6px; }
 .nav-board-brand .nav-dot.on { background: var(--ok); box-shadow: 0 0 0 2px var(--ok-soft); }
 .nav-board-brand .nav-dot.off { border: 1px solid var(--text-faint); background: transparent; }
-.nav-employer-sites { padding-inline-start: 5px; }
+.nav-employer-sites { padding-block: 0; padding-inline-start: 5px; }
 .nav-employer-sites .employer-sites-label { gap: 3px; font-size: 11px; font-weight: 600; letter-spacing: -.015em; line-height: 1.2; }
+.nav-employer-sites .employer-sites-label > span { min-width: 0; white-space: normal; }
 .nav-employer-sites svg { flex: none; width: 11px; height: 12px; color: var(--text-dim); }
 
 .nav-tools { display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 12px 0 0; border-top: 1px solid var(--border); }
