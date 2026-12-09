@@ -1,11 +1,13 @@
 import {dashboardGet,setDashboardAccount} from '../dashboard-requests.js';
 import { useEffect, useState } from 'react';
+import type { LowMatchesNotice } from '../low-matches-notice';
 
 interface SessionUser {
   id: string;
   email: string;
   name: string | null;
   avatarUrl: string | null;
+  lowMatchesNotice?: LowMatchesNotice;
 }
 
 const SIGNED_IN_HINT = 'myasis-signed-in';

@@ -19,6 +19,7 @@ const PricingPanel = lazy(() => import('./components/PricingPanel').then((m) => 
 const SupportPanel = lazy(() => import('./components/SupportPanel').then((m) => ({ default: m.SupportPanel })));
 const MarketingAgent = lazy(() => import('./components/MarketingAgent').then((m) => ({ default: m.MarketingAgent })));
 const PersonalRenewalOffer = lazy(() => import('./components/PersonalRenewalOffer').then((m) => ({ default: m.PersonalRenewalOffer })));
+const LowMatchesDialog = lazy(() => import('./components/LowMatchesDialog').then((m) => ({ default: m.LowMatchesDialog })));
 import { daysSince } from './format';
 import { useAuth, wasSignedIn } from './components/SignIn';
 import { Landing } from './components/Landing';
@@ -131,6 +132,8 @@ export default function App() {
   const [theme, setTheme] = useState<ThemePref>(() => loadThemePref());
   const [toast, setToast] = useState<string | null>(null);
   const { user, googleConfigured, loading: authLoading, signOut } = useAuth();
+  const [dismissedNoticeFor, setDismissedNoticeFor] = useState<string | null>(null);
+  const [openJobPreferences, setOpenJobPreferences] = useState(false);
   const entitlements = useEntitlements();
   const billing = useBillingStatus();
   const simulation = useSimulation();
@@ -588,11 +591,31 @@ export default function App() {
           {tab === 'admin' && isAdmin && <AdminPanel />}
           {tab === 'jobs' && isAdmin && <JobsPanel />}
           {tab === 'pricing' && <PricingPanel />}
-          {tab === 'setup' && <SetupPanel />}
+          {tab === 'setup' && <SetupPanel key={openJobPreferences ? 'job-preferences' : 'settings'} initialStep={openJobPreferences ? 'looking' : null} />}
           {tab === 'support' && <SupportPanel />}
           </Suspense>
         </div>
       </main>
+
+      {user.lowMatchesNotice && dismissedNoticeFor !== user.id && (
+        <Suspense fallback={null}>
+          <LowMatchesDialog
+            {...user.lowMatchesNotice}
+            firstName={user.name?.trim().split(/\s+/)[0] || 'Sukanth'}
+            onSaveDismissal={async () => {
+              const response = await fetch('/api/dashboard/low-matches/dismiss', { method: 'POST', signal: AbortSignal.timeout(10_000) });
+              if (!response.ok) throw new Error('Could not save notice dismissal');
+            }}
+            onDismiss={() => setDismissedNoticeFor(user.id)}
+            onReviewPreferences={() => {
+              setDismissedNoticeFor(user.id);
+              setOpenJobPreferences(true);
+              go('setup');
+              window.scrollTo({ top: 0 });
+            }}
+          />
+        </Suspense>
+      )}
 
       {boardsOpen && boards && <JobBoardsDialog boards={boards} joraSignIn={entitlements?.joraSignIn === true} indeedSignIn={entitlements?.indeedApplications === true} onClose={() => setBoardsOpen(false)} onSignIn={() => go('run')} />}
 
