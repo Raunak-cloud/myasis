@@ -5,3 +5,9 @@ export interface LowMatchesNotice {
   submitted: number;
   preferencesSummary: string;
 }
+
+export interface LowMatchesNoticeStatus {
+  shownAt: string | null;
+  dismissed: boolean;
+  dismissedAt: string | null;
+}

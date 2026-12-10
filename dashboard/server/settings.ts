@@ -6,7 +6,7 @@ import { upsertSettingRow } from './db/records.js';
 import { limitSearchTerms } from '../src/search-limits.js';
 import { validateCoverLetterInstructions } from '../../seek-bot/src/cover-letter-policy.js';
 import { DEFAULT_JOB_REVIEW_LIMIT, EXTENDED_JOB_REVIEW_LIMIT, USER_RUN_LIMITS } from '../../seek-bot/src/run-limits.js';
-import { LOW_MATCHES_NOTICE_DISMISSED } from './low-matches-notice.js';
+import { LOW_MATCHES_NOTICE_KEYS } from './low-matches-notice.js';
 
 /**
  * Per-run search/apply preferences (job titles, work arrangement, run
@@ -162,7 +162,7 @@ export async function loadUserSettings(userId: string): Promise<Record<string, s
   // Stored verbatim; the ceilings are applied when a run is built, which is
   // the only place they can be waived for an operator of this installation.
   for (const row of rows) {
-    if (row.key === LOW_MATCHES_NOTICE_DISMISSED) continue;
+    if (LOW_MATCHES_NOTICE_KEYS.includes(row.key)) continue;
     if (row.key === 'PAGES_PER_KEYWORD' || RETIRED_SOURCE_SETTING_KEYS.includes(row.key)) continue; // Retired; old saved values have no effect.
     // This is storage normalization. Account access is enforced on API responses and execution.
     if (row.key === 'APPLICATION_AI_MODEL') out[row.key] = isApplicationModel(row.value) ? row.value : CUSTOMER_APPLICATION_MODEL;

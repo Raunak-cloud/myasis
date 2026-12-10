@@ -26,8 +26,48 @@ export function LowMatchesDialog({
   ];
 
   useEffect(() => {
-    dialog.current?.showModal();
+    const modal = dialog.current;
+    if (!modal) return;
+    modal.showModal();
     heading.current?.focus();
+
+    let frame = 0;
+    let retryTimer: number | undefined;
+    let sent = false;
+    let retried = false;
+    let active = true;
+    function scheduleReport() {
+      cancelAnimationFrame(frame);
+      if (sent || document.hidden || !modal?.open) return;
+      // Allow a visible paint before recording the impression.
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(() => {
+          if (sent || document.hidden || !modal.open) return;
+          sent = true;
+          void fetch('/api/dashboard/low-matches/shown', {
+            method: 'POST', keepalive: true, signal: AbortSignal.timeout(8_000),
+          }).then((response) => {
+            if (!response.ok) throw new Error('Could not record notice display');
+          }).catch(() => {
+            sent = false;
+            if (!active || retried) return;
+            retried = true;
+            retryTimer = window.setTimeout(scheduleReport, 1_000);
+          });
+        });
+      });
+    }
+
+    scheduleReport();
+    document.addEventListener('visibilitychange', scheduleReport);
+    window.addEventListener('online', scheduleReport);
+    return () => {
+      active = false;
+      cancelAnimationFrame(frame);
+      window.clearTimeout(retryTimer);
+      document.removeEventListener('visibilitychange', scheduleReport);
+      window.removeEventListener('online', scheduleReport);
+    };
   }, []);
 
   async function finish(action: () => void) {

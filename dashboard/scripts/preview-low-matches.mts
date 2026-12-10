@@ -28,6 +28,9 @@ const notice = {
 let dismissed = false;
 let failDismissal = false;
 let otherAccount = false;
+let shownAttempts = 0;
+let failFirstDisplay = false;
+let displayReported: () => void;
 
 const responses: Record<string, unknown> = {
   '/api/applications': [],
@@ -94,6 +97,13 @@ const server = await createServer({
           res.end(JSON.stringify({ ok: dismissed }));
           return;
         }
+        if (path === '/api/dashboard/low-matches/shown' && req.method === 'POST') {
+          res.statusCode = otherAccount ? 404 : failFirstDisplay && shownAttempts === 0 ? 503 : 200;
+          shownAttempts++;
+          if (res.statusCode === 200) displayReported();
+          res.end(JSON.stringify({ ok: res.statusCode === 200 }));
+          return;
+        }
         if (req.method !== 'GET' || path === '/api/run/stream') {
           res.statusCode = req.method === 'GET' ? 204 : 405;
           res.end();
@@ -121,15 +131,36 @@ try {
       ['desktop', 1120, 700, 'light'], ['mobile', 390, 720, 'light'], ['dark', 390, 720, 'dark'],
     ] as const) {
       dismissed = false;
+      shownAttempts = 0;
+      failFirstDisplay = name === 'mobile';
       const page = await browser.newPage({ viewport: { width, height }, colorScheme, deviceScaleFactor: 2 });
       try {
         const pageErrors: Error[] = [];
         page.on('pageerror', err => pageErrors.push(err));
+        if (name === 'desktop') {
+          await page.addInitScript(() => {
+            Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+          });
+        }
         await page.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+        const shown = new Promise<void>(resolve => { displayReported = resolve; });
         await page.goto(origin);
         await page.getByText('Application settings', { exact: true }).waitFor({ state: 'attached' });
         const dialog = page.getByRole('dialog', { name: 'No jobs matched your preferences' });
         await dialog.waitFor();
+        if (name === 'desktop') {
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          assert.equal(shownAttempts, 0, 'a background tab must not report the popup');
+          await page.evaluate(() => {
+            Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+            document.dispatchEvent(new Event('visibilitychange'));
+          }, undefined, undefined, false);
+        }
+        await Promise.race([shown, new Promise<void>((_, reject) => {
+          const timer = setTimeout(() => reject(new Error(`No display report for ${name}. Attempts: ${shownAttempts}`)), 8_000);
+          timer.unref();
+        })]);
+        assert.equal(shownAttempts, failFirstDisplay ? 2 : 1, 'display is recorded once after a successful report');
         await dialog.getByText(/adding related job titles or keeping your run instructions focused/).waitFor();
         assert.deepEqual(await dialog.locator('dd').allTextContents(), ['17', '0', '0']);
         const box = await dialog.boundingBox();
@@ -161,6 +192,7 @@ try {
         await page.reload();
         await page.getByText('Application settings', { exact: true }).waitFor({ state: 'attached' });
         assert.equal(await dialog.count(), 0);
+        assert.equal(shownAttempts, failFirstDisplay ? 2 : 1, 'a dismissed popup cannot record another display');
         assert.deepEqual(pageErrors, []);
         console.log(`Rendered and checked ${name}`);
       } finally {

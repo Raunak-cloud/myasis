@@ -14,6 +14,7 @@ import { AdminUserDashboard } from './AdminUserDashboard';
 import {AdminBonusRun} from './AdminBonusRun';
 import { RenewalOfferPreview } from './RenewalOfferPreview';
 import type { RenewalOffer } from '../renewal-offer';
+import type { LowMatchesNoticeStatus } from '../low-matches-notice';
 import type { AdminPreferenceSection } from '../admin-user-preferences';
 import { RunDiagnostics } from './RunDiagnostics';
 import type { RouteStatus } from '../route';
@@ -111,6 +112,7 @@ interface Overview {
 
 interface UserDetail extends AdminUser {
   renewalOfferPreview?: RenewalOffer;
+  lowMatchesNoticeStatus?: LowMatchesNoticeStatus;
   preferences: AdminPreferenceSection[];
   passes: Array<{
     id: string;
@@ -564,6 +566,19 @@ function UserDrawer({ userId, onClose, onChanged, onOpenRun, onEmail }: {
                   )}
                 </dl>
               </div>
+
+              {user.lowMatchesNoticeStatus && (
+                <section className="section" aria-labelledby="low-matches-status-heading">
+                  <h3 id="low-matches-status-heading">Low-matches popup</h3>
+                  <dl className="admin-facts">
+                    <dt>First shown</dt>
+                    <dd>{user.lowMatchesNoticeStatus.shownAt ? when(user.lowMatchesNoticeStatus.shownAt) : 'No display recorded'}</dd>
+                    <dt>Dismissed</dt>
+                    <dd>{user.lowMatchesNoticeStatus.dismissedAt ? when(user.lowMatchesNoticeStatus.dismissedAt)
+                      : user.lowMatchesNoticeStatus.dismissed ? 'Yes (time unavailable)' : 'Awaiting dismissal'}</dd>
+                  </dl>
+                </section>
+              )}
 
               <AdminUserDashboard key={user.id} userId={user.id} email={user.email} onChanged={onChanged} />
               <AdminBonusRun key={`bonus-${user.id}`} userId={user.id} mode={user.autoApply.applicationMode??'auto'}/>

@@ -5,12 +5,14 @@ import { resolve } from 'node:path';
 import { mkdirSync } from 'node:fs';
 import { createServer } from 'vite';
 import react from '@vitejs/plugin-react';
+import type { LowMatchesNoticeStatus } from '../src/low-matches-notice.js';
 const { chromium } = createRequire(import.meta.url)('../../seek-bot/node_modules/patchright') as typeof import('../../seek-bot/node_modules/patchright/index.js');
 const deadline = setTimeout(() => { console.error('Admin preferences check exceeded 45 seconds.'); process.exit(1); }, 45_000);
 deadline.unref();
 const models:Record<string,string> = {}, runningUsers=new Set<string>();
 let rejectModelSave=false;
 const modelWrites:Array<{userId:string;model:string}>=[];
+let lowMatchesNoticeStatus: LowMatchesNoticeStatus = { shownAt: null, dismissed: false, dismissedAt: null };
 const user = (id: string) => ({ id, email: `candidate${id}@example.test`, name: `Candidate ${id}`, avatarUrl: null,
   createdAt: '2026-10-30T00:00:00Z', lastLoginAt: null, blockedAt: null, admin: false, plan: 'Free',
   allowance: { freeRemaining: 5, paidRemaining: 0, paidExpiresAt: null }, setupMissing: [], emailedAt: null, resumes: 1,
@@ -57,7 +59,7 @@ try {
     if (request.method() !== 'GET') { writes.push(url.pathname); return route.abort(); }
     const id = url.pathname.match(/^\/api\/admin\/users\/(\d+)$/)?.[1];
     const body = url.pathname === '/api/admin/users' ? [user('1'), user('2')]
-      : id ? { ...user(id), passes: [], runs: [], recentApplications: [], preferences: id === '1' ? preferences
+      : id ? { ...user(id), passes: [], runs: [], recentApplications: [], lowMatchesNoticeStatus: id === '1' ? lowMatchesNoticeStatus : undefined, preferences: id === '1' ? preferences
         : [{ title: 'Custom instructions', fields: [{ label: 'Run instructions', value: 'None' }] }, { title: 'Saved application answers', fields: [] }] }
       : { users: { total: 2, newThisWeek: 2, activeThisWeek: 0 }, passes: { essential: 0, jobSearch: 0, intensive: 0 },
         today: { runs: 0, applications: 0, failedRuns: 0 }, week: { applications: 0 }, revenueCents: { total: 0, last30Days: 0 },
@@ -71,7 +73,10 @@ try {
   await page.getByText('0 prepared total', { exact: true }).waitFor();
   await page.getByText('candidate1@example.test', { exact: true }).click();
   const drawer = page.locator('.admin-drawer');
+  const popupStatus = drawer.getByRole('region', { name: 'Low-matches popup' });
   await drawer.getByRole('heading', { name: 'Search preferences', exact: true }).waitFor();
+  await popupStatus.getByText('No display recorded').waitFor();
+  await popupStatus.getByText('Awaiting dismissal').waitFor();
   assert.equal(await drawer.locator('dt').filter({ hasText: /^Applications prepared$/ }).evaluate(element => element.nextElementSibling?.textContent), '27 total');
   assert.match(await drawer.innerText(), /Fixture Employer/);
   assert.match(await drawer.innerText(), /Saved preference: 75%/);
@@ -91,6 +96,7 @@ try {
   await page.getByText('candidate2@example.test', { exact: true }).click();
   await drawer.getByRole('region', { name: 'Saved application answers' }).getByText('None saved.', { exact: true }).waitFor();
   assert.equal(await drawer.getByText('Fixture Employer', { exact: true }).count(), 0, 'switching accounts must not retain the previous preferences');
+  assert.equal(await popupStatus.count(), 0, 'the popup status is only shown on the intended account');
   assert.deepEqual(errors, []); assert.deepEqual(writes, []);
   const picker=drawer.getByLabel('Future run model');
   assert.equal(await picker.inputValue(),'celeris');
@@ -103,14 +109,20 @@ try {
   await page.getByText('candidate2@example.test',{exact:true}).click();
   await picker.waitFor();assert.equal(await picker.inputValue(),'minimax','saved choice reloads from the server');
   await drawer.getByRole('button',{name:'Close',exact:true}).click();
+  lowMatchesNoticeStatus = { shownAt: '2026-12-09T22:20:00Z', dismissed: false, dismissedAt: null };
   runningUsers.add('1');await page.getByText('candidate1@example.test',{exact:true}).click();
   await picker.waitFor();assert.equal(await picker.inputValue(),'celeris','another account retains its model');
+  await popupStatus.getByText(/9:20\s+am/).waitFor();
+  await popupStatus.getByText('Awaiting dismissal').waitFor();
   rejectModelSave=true;await picker.selectOption('minimax');
   await drawer.getByRole('button',{name:'Save model',exact:true}).click();
   await drawer.getByText('Fixture save failed.',{exact:true}).waitFor();
   await drawer.getByRole('button',{name:'Close',exact:true}).click();
+  lowMatchesNoticeStatus = { ...lowMatchesNoticeStatus, dismissed: true, dismissedAt: '2026-12-09T22:22:00Z' };
   await page.getByText('candidate1@example.test',{exact:true}).click();
   await picker.waitFor();assert.equal(await picker.inputValue(),'celeris','failed saves cannot persist an optimistic model');
+  await popupStatus.getByText(/9:20\s+am/).waitFor();
+  await popupStatus.getByText(/9:22\s+am/).waitFor();
   rejectModelSave=false;await picker.selectOption('minimax');
   await drawer.getByRole('button',{name:'Save model',exact:true}).click();
   await drawer.getByText('Future run model saved.',{exact:true}).waitFor();

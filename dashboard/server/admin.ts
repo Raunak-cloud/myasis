@@ -11,6 +11,7 @@ import type { AdminRunProgress } from '../src/admin-run-progress.js';
 import { readRunDiagnostics, readRunAttempt } from './run-diagnostics.js';
 import { previewAccountAlerts } from './alerts.js';
 import { renewalOfferPreviewFor } from './renewal-offer-preview.js';
+import { lowMatchesNoticeStatusFor } from './low-matches-notice.js';
 import { previewOperatorAlerts } from './operator-alerts.js';
 import { homeRoutePort, proxySummary, routeStatus, setHomeRoutePort, setProxy, type RouteStatus } from './route.js';
 import { pooledProxyFor, poolEnabled, poolReport, reconcilePool, syncPool } from './proxy-pool.js';
@@ -338,7 +339,7 @@ async function adminOverview() {
 async function adminUserDetail(id: string) {
   const user = await findUser(id);
   if (!user) return null;
-  const [row, passes, runs, applications, preferences] = await Promise.all([
+  const [row, passes, runs, applications, preferences, lowMatchesNoticeStatus] = await Promise.all([
     userRow(user),
     query<{ id: string; plan_key: string; amount_paid: number; paid_at: Date; credits_total: number; credits_used: number; expires_at: Date | null; granted: boolean; test: boolean }>(
       `SELECT p.id::text AS id, p.plan_key, p.amount_paid, p.paid_at, g.credits_total, g.credits_used, g.expires_at,
@@ -355,10 +356,12 @@ async function adminUserDetail(id: string) {
       [id],
     ),
     adminUserPreferences(id, user.email),
+    lowMatchesNoticeStatusFor(id),
   ]);
   return {
     ...row,
     preferences,
+    lowMatchesNoticeStatus,
     renewalOfferPreview: renewalOfferPreviewFor(user.id),
     passes: passes.map((pass) => ({
       id: pass.id,

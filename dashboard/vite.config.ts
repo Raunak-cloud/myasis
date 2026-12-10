@@ -27,7 +27,7 @@ import {
 } from './server/settings.js';
 import { query, one, health as dbHealth, migrate as dbMigrate } from './server/db/index.js';
 import { upsertSettingRow } from './server/db/records.js';
-import { dismissLowMatchesNotice, lowMatchesNoticeFor } from './server/low-matches-notice.js';
+import { lowMatchesNoticeFor, recordLowMatchesNoticeEvent } from './server/low-matches-notice.js';
 import { recordApplicationOutcome, ApplicationOutcomeError } from './server/application-outcomes.js';
 import { matchThresholdError } from './src/runSettings.js';
 import { CUSTOM_MIN_SCORE } from './src/pricing.js';
@@ -936,10 +936,12 @@ function dataApi(): Plugin {
         return send({ user: lowMatchesNotice ? { ...user, lowMatchesNotice } : user, googleConfigured: googleConfigured() });
       }
 
+      case '/api/dashboard/low-matches/shown':
       case '/api/dashboard/low-matches/dismiss': {
         if (req.method !== 'POST') return send({ error: 'POST required' }, 405);
         return withUser(async (userId) => {
-          if (!await dismissLowMatchesNotice(userId)) return send({ error: 'Notice unavailable.' }, 404);
+          const event = route.endsWith('/shown') ? 'shown' : 'dismiss';
+          if (!await recordLowMatchesNoticeEvent(userId, event)) return send({ error: 'Notice unavailable.' }, 404);
           return send({ ok: true });
         });
       }
