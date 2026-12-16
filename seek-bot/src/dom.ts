@@ -286,8 +286,46 @@ export async function extractFields(page: Page | Frame): Promise<FormField[]> {
       return `${nearestId || el.tagName.toLowerCase()}@${hash.toString(16).padStart(16,'0')}`;
     };
 
-    // Report actual markup evidence. The model interprets missing requirements
-    // from page instructions and validation; a hostname cannot require fields.
+    // A listing can contain a job search, a menu and an application at once.
+    // Use the native form owner (including form=) and keep mixed forms in scope.
+    const searchScopes = new Map<Element, boolean>();
+    const siteControl = (el: HTMLInputElement): FormField['siteControl'] => {
+      const owner = el.form;
+      const marker = (node: Element) => [node.getAttribute('id'), node.getAttribute('class'), node.getAttribute('name'),
+        node.getAttribute('role'), node.getAttribute('aria-label'), node.getAttribute('placeholder')]
+        .join(' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]/g, ' ').toLowerCase();
+      const field = marker(el);
+      if (!owner && el.type === 'checkbox' && !el.name &&
+          (el.closest('nav,[role="navigation"],[role="menubar"]') || /\b(?:nav|menu|navigation) toggle\b/.test(field)) &&
+          (/\btoggle\b/.test(field) || el.hasAttribute('aria-controls'))) return 'navigation';
+
+      const scope = owner ?? el.closest('search,[role="search"],header,[role="banner"]');
+      if (!scope) return;
+      if (searchScopes.has(scope)) return searchScopes.get(scope) ? 'search' : undefined;
+      searchScopes.set(scope, false);
+      if (owner && !(owner.elements instanceof HTMLFormControlsCollection)) return;
+      const controls = [...(owner ? owner.elements : scope.querySelectorAll('input,select,textarea'))]
+        .filter(node => node.matches('input,select,textarea') && !node.matches('input:is([type=hidden],[type=submit],[type=button],[type=reset])'));
+      if (el.tagName === 'SELECT' && controls.length === 1 && /\b(?:language|culture|locale)\b/.test(field)
+          && /\b(?:language|culture|locale)\b/.test(marker(scope))
+          && scope.closest('footer,header,nav,[role="contentinfo"],[role="banner"],[role="navigation"]')) return 'locale';
+
+      if ((owner && owner.method !== 'get') || !controls.length || controls.length > 2) return;
+      const query = (node: Element) => node.matches('input:is([type=search],[role=searchbox])')
+        || /\b(?:search|keywords?|job title|what)\b/.test(marker(node)) || node.getAttribute('name') === 'q';
+      const location = (node: Element) => /\b(?:location|where|city|postcode)\b/.test(marker(node)) || node.getAttribute('name') === 'l';
+      if (!controls.every(node => node.matches('input:not([type]),input[type=text],input[type=search]') && (query(node) || location(node)))) return;
+      const jobSearchPair = controls.some(node => /\bkeywords?\b/.test(marker(node))
+        && controls.some(other => other !== node && location(other)));
+      if (controls.some(query) && (scope.closest('search,[role="search"]') || /\bsearch\b/.test(marker(scope))
+          || /\/(?:jobs|search)(?:[/?#]|$)/i.test(scope.getAttribute('action') ?? '') || jobSearchPair)) {
+        searchScopes.set(scope, true);
+        return 'search';
+      }
+    };
+
+    const optional = (el: HTMLInputElement) => el.getAttribute('aria-required') === 'false'
+      || [...(el.labels ?? [])].some(label => /\(\s*optional\s*\)\s*$/i.test(usefulLabel(label)));
 
     // Hidden controls may retain refs from the previous observation. Clear them
     // before assigning new refs so a new visible field cannot share an old ref.
@@ -341,7 +379,10 @@ export async function extractFields(page: Page | Frame): Promise<FormField[]> {
       const section = sectionFor(el, label);
       const controlIdentity = identityFor(el);
       el.setAttribute('data-field-identity', controlIdentity);
+      const site = siteControl(el);
       const interactionState = {
+        ...(site ? { siteControl: site } : {}),
+        ...(optional(el) ? { explicitlyOptional: true } : {}),
         ...(el.readOnly || el.getAttribute('aria-readonly') === 'true' ? { readOnly: true } : {}),
         ...(el.disabled || el.getAttribute('aria-disabled') === 'true' ? { disabled: true } : {}),
       };
@@ -449,6 +490,7 @@ export async function extractFields(page: Page | Frame): Promise<FormField[]> {
         ...(description ? { description } : {}),
         ...(section ? { section } : {}),
         kind: 'radio',
+        ...(inputs.every(optional) || /\(\s*optional\s*\)\s*$/i.test(groupLabel) ? { explicitlyOptional: true } : {}),
         required:
           inputs.some((i) => i.required || i.getAttribute('aria-required') === 'true') ||
           Boolean(inputs[0].closest('[aria-required="true"]')) ||

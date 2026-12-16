@@ -257,6 +257,10 @@ export interface FormField {
   /** The field's own markup names (name, id, autocomplete, placeholder), to check the caption against. */
   hints?: string;
   required: boolean;
+  /** Positive evidence from the control's own label or ARIA state. */
+  explicitlyOptional?: boolean;
+  /** Separate site UI, never inferred from a field caption alone. */
+  siteControl?: 'search' | 'navigation' | 'locale';
   options?: string[];
   currentValue?: string;
   /** Search-only dropdown text is never a committed application answer. */

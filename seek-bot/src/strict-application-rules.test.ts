@@ -37,6 +37,24 @@ test('only the approved answers and routine form mechanics may pass',()=>{
   assert.equal(strictFormQuestion(rules,[field('Do you identify as a First Nations Australian?','Yes')],true),'Do you identify as a First Nations Australian?');
 });
 
+test('an explicit optional field can stay blank but cannot carry an unapproved answer', () => {
+  const headline: FormField = {...field('Headline (Optional)'), kind:'text', required:false};
+  for (const sending of [false, true]) {
+    assert.equal(strictFormQuestion(rules, [headline], sending), undefined);
+    for (const change of [{required:true}, {validationError:'Answer required'}, {currentValue:'Consultant'},
+      {searchValue:'Unsaved choice'}, {label:'Unmarked question'}, {label:'Cover letter (Optional)'}]) {
+      const input = {...headline, ...change};
+      assert.equal(strictFormQuestion(rules, [input], sending), input.label);
+    }
+    for (const label of ['Language:', 'Our organisation', 'Default', 'Search', 'Edit location']) {
+      assert.equal(strictFormQuestion(rules, [{...field(label), required:false}], sending), label);
+    }
+  }
+  assert.equal(strictFormQuestion(rules, [headline, field('Salary expectations')]), 'Salary expectations');
+  assert.equal(strictFormQuestion(rules, [{...headline, label:'Work rights', explicitlyOptional:true,
+    currentValue:'Temporary visa'}], true), 'Work rights');
+});
+
 test('a changed policy cannot reuse a completed match',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'strict-standing-'));
   const {config}=await import('./config.js');

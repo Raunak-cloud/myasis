@@ -19,6 +19,25 @@ export interface SavedForm {
   text: string;
 }
 
+/** Resolve a selector, label or radio option to the same frame and logical
+ * field as the fresh readback, even when two frames both contain f0. */
+export async function targetsBlankField(target: Locator, blank: SavedFormField[]): Promise<boolean> {
+  const handle = await target.elementHandle(browserOperationOptions());
+  if (!handle) throw Error('The target changed. Inspect the current form.');
+  try {
+    const frame = await handle.ownerFrame();
+    const index = frame ? frame.page().frames().indexOf(frame) : -1;
+    if (index < 0) throw Error('The target frame changed. Inspect the current form.');
+    const local = await handle.evaluate(node => {
+      const field = node.closest('label')?.control ?? node.closest('[data-field-id]');
+      return field?.getAttribute('data-field-id')?.split(':')[0];
+    });
+    return blank.some(field => field.frame === index && field.localRef === local);
+  } finally {
+    await handle.dispose();
+  }
+}
+
 export async function readSavedForm(page: Page): Promise<SavedForm> {
   return browserDeadline('Saved form inspection', BROWSER_OPERATION_TIMEOUT_MS, () => readSavedFormNow(page));
 }

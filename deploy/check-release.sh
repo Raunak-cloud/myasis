@@ -240,6 +240,35 @@ if [[ "${2:-}" =~ ^[a-f0-9]{40}$ ]] && [[ "${3:-}" =~ ^[a-f0-9]{40}$ ]] && [ "$(
     echo 'Targeted direct-retry approval checks passed (60-second maximum)'
     exit 0
   fi
+  strict_form_only=1
+  strict_form_changed=0
+  while IFS= read -r path; do
+    case "$path" in
+      seek-bot/src/strict-application-rules.ts) strict_form_changed=1 ;;
+      seek-bot/src/strict-application-rules.test.ts|seek-bot/src/agent/strict-application-form.test.ts|seek-bot/src/agent/agent-only.ts|seek-bot/src/agent/saved-form.ts|seek-bot/src/dom.ts|seek-bot/src/types.ts|deploy/check-release.sh) ;;
+      *) strict_form_only=0 ;;
+    esac
+  done < <(git diff --name-only "$2" "$3")
+  if [ "$strict_form_only" = 1 ] && [ "$strict_form_changed" = 1 ] && [ -z "${REPLAY_BASELINE_SHA:-}" ]; then
+    timeout --signal=TERM --kill-after=2s 58s bash -e -c '
+      export CHROME_PATH="${CHROME_PATH:-/usr/bin/google-chrome-stable}"
+      cd seek-bot
+      node --test dist/strict-application-rules.test.js dist/agent/strict-application-form.test.js dist/agent/private-auth-privacy.test.js
+      node dist/agent/agent-batch-browser.test.js
+      if [ "$1" = 1 ]; then
+        shopt -s nullglob
+        corpora=(data/users/*/form-corpus)
+        if [ "${#corpora[@]}" -gt 0 ]; then
+          scratch=$(mktemp -d ../output/deploy-strict-form.XXXXXX)
+          trap '\''rm -rf "$scratch"'\'' EXIT
+          node ../deploy/replay-sample.mjs "$scratch/corpus" 10 "$2" "${corpora[@]}"
+          CELERIS_API_KEY=replay-only node dist/form-replay.js "$scratch/corpus"
+        fi
+      fi
+    ' bash "${1:-0}" "$3"
+    echo 'Targeted strict application form checks passed (60-second maximum)'
+    exit 0
+  fi
   dropdown_only=1
   dropdown_changed=0
   while IFS= read -r path; do
