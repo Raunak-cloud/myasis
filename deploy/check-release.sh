@@ -240,6 +240,23 @@ if [[ "${2:-}" =~ ^[a-f0-9]{40}$ ]] && [[ "${3:-}" =~ ^[a-f0-9]{40}$ ]] && [ "$(
     echo 'Targeted direct-retry approval checks passed (60-second maximum)'
     exit 0
   fi
+  fit_confirmation_only=1
+  fit_confirmation_changed=0
+  while IFS= read -r path; do
+    case "$path" in
+      seek-bot/src/llm.ts) fit_confirmation_changed=1 ;;
+      seek-bot/src/model-versions.ts|seek-bot/src/review-cache.ts|seek-bot/src/strict-application-rules.test.ts|deploy/check-release.sh) ;;
+      *) fit_confirmation_only=0 ;;
+    esac
+  done < <(git diff --name-only "$2" "$3")
+  if [ "$fit_confirmation_only" = 1 ] && [ "$fit_confirmation_changed" = 1 ]; then
+    timeout --signal=TERM --kill-after=2s 58s bash -e -c '
+      cd seek-bot
+      node --test dist/strict-application-rules.test.js dist/fit-assessment.test.js dist/fit-contract.test.js dist/fit-intent-provenance.test.js dist/review-cache.test.js
+    '
+    echo 'Targeted fit confirmation checks passed (60-second maximum)'
+    exit 0
+  fi
   strict_form_only=1
   strict_form_changed=0
   while IFS= read -r path; do

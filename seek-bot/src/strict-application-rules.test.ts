@@ -70,6 +70,8 @@ test('the fit reviewer receives full titles and decides whether they match the s
     { title: 'Senior Data Analyst Finance Data', matches: true },
     { title: 'Data Solutions Lead - Snowflake', matches: false },
     { title: 'Senior Data Analyst - Specialist', matches: false },
+    { title: 'Senior BI Analyst', matches: false, proposedMatch: true,
+      description: 'Build Power BI reports. Current designated certification is mandatory.' },
   ];
   config.aiInstructions = instructions;
   let requests = 0;
@@ -77,7 +79,7 @@ test('the fit reviewer receives full titles and decides whether they match the s
     await withApplicationModel({ DATA_DIR: dir, OPENROUTER_JOB_REVIEW_API_KEY: 'fictional-key', COST_TRACKING: 'false' }, async () => {
       for (const [index, example] of cases.entries()) {
         const listing = { ...job, id: 'title-review-' + index, title: example.title, url: 'https://fixture.invalid/title/' + index,
-          description: job.description + ' Hybrid in Sydney.' };
+          description: (example.description ?? job.description) + ' Hybrid in Sydney.' };
         globalThis.fetch = async (_url, init) => {
           requests++;
           const body = JSON.parse(String(init?.body));
@@ -85,10 +87,17 @@ test('the fit reviewer receives full titles and decides whether they match the s
           assert.ok(messages.includes(listing.title));
           assert.ok(messages.includes(listing.description));
           assert.ok(messages.includes(JSON.stringify(instructions)));
-          assert.match(messages, /Judge their meaning in context/);
+
+          if (messages.includes('REVIEW A PROPOSED APPLICATION MATCH')) {
+            const decision = example.matches ? 'confirm' : 'skip';
+            return Response.json({ choices: [{ message: { content: JSON.stringify({decision,
+              reason: example.matches ? 'The primary work and required evidence align.' : 'The ad requires a current credential with no candidate evidence.',
+              evidence: [listing.description]}) } }] });
+          }
           const schema = JSON.parse(body.messages[0].content.slice('Return exactly one JSON object satisfying this JSON schema: '.length));
+          assert.match(messages, /Judge their meaning in context/);
           const roleSchema = schema.properties.roleFitCheck.properties;
-          const approved = example.matches;
+          const approved = example.proposedMatch ?? example.matches;
           const reason = approved ? 'Finance Data describes the team of a Senior Data Analyst vacancy.' : 'The full title and duties do not match an allowed role.';
           const result = {
             decision: approved ? 'apply' : 'skip', matchScore: approved ? 92 : 25,
@@ -110,7 +119,7 @@ test('the fit reviewer receives full titles and decides whether they match the s
         assert.equal(result.shouldApply, example.matches, example.title + ': ' + result.reason);
         assert.equal((await assessFit(listing, profile)).reviewReused, true);
       }
-      assert.equal(requests, cases.length);
+      assert.equal(requests, cases.length + cases.filter(example => example.matches || example.proposedMatch).length);
     });
   } finally {
     globalThis.fetch = previousFetch;
