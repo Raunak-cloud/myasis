@@ -261,8 +261,8 @@ if [[ "${2:-}" =~ ^[a-f0-9]{40}$ ]] && [[ "${3:-}" =~ ^[a-f0-9]{40}$ ]] && [ "$(
   strict_form_changed=0
   while IFS= read -r path; do
     case "$path" in
-      seek-bot/src/strict-application-rules.ts) strict_form_changed=1 ;;
-      seek-bot/src/strict-application-rules.test.ts|seek-bot/src/agent/strict-application-form.test.ts|seek-bot/src/agent/agent-only.ts|seek-bot/src/agent/saved-form.ts|seek-bot/src/dom.ts|seek-bot/src/types.ts|deploy/check-release.sh) ;;
+      seek-bot/src/strict-application-rules.ts|seek-bot/src/agent/application-policy.ts) strict_form_changed=1 ;;
+      seek-bot/src/strict-application-rules.test.ts|seek-bot/src/agent/strict-application-form.test.ts|seek-bot/src/agent/agent-only.ts|seek-bot/src/agent/application-readiness-browser.test.ts|seek-bot/src/agent/saved-form.ts|seek-bot/src/dom.ts|seek-bot/src/types.ts|deploy/check-release.sh) ;;
       *) strict_form_only=0 ;;
     esac
   done < <(git diff --name-only "$2" "$3")
@@ -270,7 +270,7 @@ if [[ "${2:-}" =~ ^[a-f0-9]{40}$ ]] && [[ "${3:-}" =~ ^[a-f0-9]{40}$ ]] && [ "$(
     timeout --signal=TERM --kill-after=2s 58s bash -e -c '
       export CHROME_PATH="${CHROME_PATH:-/usr/bin/google-chrome-stable}"
       cd seek-bot
-      node --test dist/strict-application-rules.test.js dist/agent/strict-application-form.test.js dist/agent/private-auth-privacy.test.js
+      node --test dist/strict-application-rules.test.js dist/agent/strict-application-form.test.js dist/agent/private-auth-privacy.test.js dist/agent/application-policy.test.js dist/agent/application-readiness-browser.test.js
       node dist/agent/agent-batch-browser.test.js
       if [ "$1" = 1 ]; then
         shopt -s nullglob
