@@ -1,6 +1,3 @@
-import type { FormField } from './types.js';
-import { isCoverLetterField } from './cover-letter-policy.js';
-
 export interface StrictApplicationRules {
   approvedAnswers: Map<string, string>;
 }
@@ -32,37 +29,13 @@ export function strictApplicationRules(instructions: string): StrictApplicationR
   return { approvedAnswers };
 }
 
-const contact = /^(?:(?:your |candidate |personal )?(?:first name|given names?|last name|surname|family name|full name|preferred name|email(?: address)?|confirm (?:your )?email(?: address)?|email confirmation|(?:mobile |home |contact )?phone(?: number)?|mobile(?: number)?|telephone(?: number)?|(?:current |home |street |postal )?address(?: line [12])?|city|suburb|state(?: province)?|state territory|province|postal code|postcode|zip code|country(?: of residence)?|resume|cv|upload (?:your )?(?:resume|cv)|attach (?:your )?(?:resume|cv)))(?: required)?$/;
-const consent = /^(?:i (?:agree|accept|acknowledge|declare|confirm)|by continuing|privacy(?: notice| statement| policy)?|terms(?: and conditions)?|consent)\b.*\b(?:privacy|terms|conditions|data processing|privacy notice)\b|^(?:privacy policy|privacy notice|terms and conditions)$/;
+export function strictApplicationFormPolicy(instructions: string): string {
+  return `
+CURRENT STANDING FORM POLICY
+Use the employer's actual page, surrounding section, control purpose, options, and saved candidate evidence to decide what each field does. A label alone cannot identify a screening question. Routine identity, contact, account setup, location, résumé and ordinary application consent controls may be completed from supported evidence and existing authentication tools. Resolve recoverable locale, sign-in and validation problems before escalating. Ignore unrelated page controls and fields the site instructs applicants to leave blank. Never guess personal details or agree to a substantive commitment just because a control looks like a checkbox.
 
-/** Missing "required" alone is not evidence: many sites validate on Continue. */
-export function leaveBlank(rules: StrictApplicationRules, field: FormField): boolean {
-  if (field.required || field.validationError || field.siteControl || field.sensitive || field.privateKind) return false;
-  if (!field.explicitlyOptional && !/\(\s*optional\s*\)\s*$/i.test(field.label)) return false;
-  if (field.searchValue?.trim() || field.selectionState === 'selected') return false;
-  const value = field.currentValue?.trim();
-  if (value && !(field.kind === 'checkbox' && value === 'false')) return false;
-  const label = normal(field.label);
-  return !isCoverLetterField(label) && !contact.test(label) && !rules.approvedAnswers.has(screeningKey(label));
+For screening, use only the explicit answers in the candidate's standing instructions. Match each answer by meaning and check how the employer options express it. A required screening question with no approved answer stops the application. Leave unanswered optional screening fields blank. Do not generate or attach a cover letter under these rules. Before declaring a blocker, inspect the actual control and establish why it is required and outside policy. Quote the exact question and the page evidence when reporting a blocker.
+
+Before the final send, explicitly record a ready application review against this policy on the current saved form. Include any screening choices saved on earlier steps. A missing or changed review requires rechecking the saved form before sending.
+${instructions}`;
 }
-
-export function strictFormQuestion(rules: StrictApplicationRules, fields: readonly FormField[], checkValues = false): string | undefined {
-  for (const field of fields) {
-    if (field.disabled || field.readOnly || field.sensitive || field.privateKind || /^(?:hidden|password|submit|button|reset)$/.test(field.inputType ?? '')) continue;
-    if (field.siteControl && !field.required && !field.validationError) continue;
-    const label = normal(field.label);
-    if (contact.test(label) || field.kind === 'checkbox' && consent.test(label)) continue;
-    if (leaveBlank(rules, field)) continue;
-    const key = screeningKey(field.label);
-    const answer = rules.approvedAnswers.get(key);
-    if (!answer) return field.label || 'Unlabelled application question';
-    const observed = normal(field.currentValue ?? '');
-    if (!checkValues || !observed) continue;
-    const valid = key === 'work rights' && answer === 'citizen'
-      ? /\bcitizen\b/.test(observed) && !/\b(?:not|non|other than)\b/.test(observed)
-        || /^yes\b/.test(observed) && /\bcitizen\b/.test(label) && !/\b(?:not|non)\b/.test(label)
-      : observed === answer || observed.startsWith(answer + ' ');
-    if (!valid) return field.label;
-  }
-}
-

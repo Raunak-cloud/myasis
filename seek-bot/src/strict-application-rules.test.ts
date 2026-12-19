@@ -6,8 +6,8 @@ import test from 'node:test';
 import { withApplicationModel } from './application-model.js';
 import { completedReview, rememberCompletedReview, reuseCompletedReview } from './completed-reviews.js';
 import { assessFit } from './llm.js';
-import { strictApplicationRules, strictFormQuestion } from './strict-application-rules.js';
-import type { FormField, JobListing, CandidateProfile } from './types.js';
+import { strictApplicationRules, strictApplicationFormPolicy } from './strict-application-rules.js';
+import type { JobListing, CandidateProfile } from './types.js';
 
 const instructions = [
   'GOAL', 'Apply only where SQL, Power BI and data modelling are core to the job.',
@@ -26,33 +26,13 @@ const rules = strictApplicationRules(instructions)!;
 const job: JobListing = {id:'96322025',company:'Fixture',title:'Senior BI Analyst',location:'Sydney',url:'https://fixture.invalid/roles/one',
  description:'Core work: SQL, DAX, Power BI dashboards and dimensional data modelling. Minimum 5 years of experience.'};
 const full = { decision:'apply' as const, shouldApply:true, matchScore:92, reason:'Historical approval', evidence:[], injectionSuspected:false };
-const field = (label:string,currentValue?:string): FormField => ({ref:'1',kind:'select',label,required:true,currentValue});
-
-test('only the approved answers and routine form mechanics may pass',()=>{
-  assert.equal(strictFormQuestion(rules,[field('First name'),field('Which of the following statements best describes your right to work in Australia?','Australian Citizen'),
-    field('Do you identify as Aboriginal and/or Torres Strait Islander?','No')],true),undefined);
-  assert.equal(strictFormQuestion(rules,[field('Experience with Snowflake')]),'Experience with Snowflake');
-  assert.equal(strictFormQuestion(rules,[{...field('Write a cover letter'),required:false}]),'Write a cover letter');
-  assert.equal(strictFormQuestion(rules,[field('Work rights','Temporary visa')],true),'Work rights');
-  assert.equal(strictFormQuestion(rules,[field('Do you identify as a First Nations Australian?','Yes')],true),'Do you identify as a First Nations Australian?');
-});
-
-test('an explicit optional field can stay blank but cannot carry an unapproved answer', () => {
-  const headline: FormField = {...field('Headline (Optional)'), kind:'text', required:false};
-  for (const sending of [false, true]) {
-    assert.equal(strictFormQuestion(rules, [headline], sending), undefined);
-    for (const change of [{required:true}, {validationError:'Answer required'}, {currentValue:'Consultant'},
-      {searchValue:'Unsaved choice'}, {label:'Unmarked question'}, {label:'Cover letter (Optional)'}]) {
-      const input = {...headline, ...change};
-      assert.equal(strictFormQuestion(rules, [input], sending), input.label);
-    }
-    for (const label of ['Language:', 'Our organisation', 'Default', 'Search', 'Edit location']) {
-      assert.equal(strictFormQuestion(rules, [{...field(label), required:false}], sending), label);
-    }
-  }
-  assert.equal(strictFormQuestion(rules, [headline, field('Salary expectations')]), 'Salary expectations');
-  assert.equal(strictFormQuestion(rules, [{...headline, label:'Work rights', explicitlyOptional:true,
-    currentValue:'Temporary visa'}], true), 'Work rights');
+test('standing form policy preserves the approved answers and asks the agent to review the actual control', () => {
+  assert.equal(rules.approvedAnswers.get('work rights'), 'citizen');
+  assert.equal(rules.approvedAnswers.get('aboriginal identity'), 'no');
+  const policy = strictApplicationFormPolicy(instructions);
+  assert.ok(policy.includes(instructions));
+  assert.match(policy, /label alone cannot identify a screening question/i);
+  assert.match(policy, /required screening question with no approved answer stops/i);
 });
 
 test('a changed policy cannot reuse a completed match',async()=>{
