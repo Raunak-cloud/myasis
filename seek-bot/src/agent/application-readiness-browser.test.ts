@@ -31,7 +31,8 @@ try {
  const page=await context.newPage();
  const url='https://employer.date.invalid/apply';await page.goto(url);
  const job={id:'date-fixture',title:'Software Developer',company:'Fictional employer',location:'Sydney',url,applicationMode:'external'} as JobListing;
- const profile={name:'Alex Fixture',email:'fixture@example.invalid',skills:['TypeScript'],willingToRelocate:false} as never;
+ const candidateName = 'Alex Fixture';
+ const profile={name:candidateName,email:'fixture@example.invalid',skills:['TypeScript'],willingToRelocate:false} as never;
   // The applying agent retrieves evidence and chooses whether to ask or send.
   // The fetch mock rejects any unexpected reviewer call; no fact-review model is hidden in tools.
   const personalForm = '<main><form onsubmit="event.preventDefault();window.factSends++;document.querySelector(\'main\').textContent=\'Application received: FACT123\'"><label>Employment start month<input id=date type=month required></label><button id=send>Submit application</button></form></main>';
@@ -59,6 +60,23 @@ try {
   assert.equal(sourcedDates.outcome.status, 'applied');
   assert.equal(await page.evaluate('window.factSends', undefined, undefined, false), 1);
   assert.equal(script.length, 0);
+
+  await page.setContent('<main><form onsubmit="event.preventDefault();window.formSends++;document.querySelector(\'main\').textContent=\'Application received: BLANK123\'"><label>Legal name<input id=name required></label><label>Leave this box empty<input id=unused></label><button id=send>Submit application</button></form></main>');
+  await page.evaluate('window.formSends=0', undefined, undefined, false);
+  script = [async body => {
+    assert.match(String(body.messages[0].content), /Preserve intentional blanks/);
+    assert.match(observation(body), /Leave this box empty/);
+    return [{ name: 'browser_fill', args: { ref: await page.locator('#name').getAttribute('data-field-id'), value: candidateName } }];
+  }, async () => {
+    assert.equal(await page.locator('#name').inputValue(), candidateName);
+    assert.equal(await page.locator('#unused').inputValue(), '');
+    return [{ name: 'browser_action', args: { action: 'click', selector: '#send', sends_application: true } }];
+  }, () => [{ name: 'finish', args: { status: 'applied', reason: 'Employer receipt.', evidence: 'Application received: BLANK123', receipt: { quote: 'Application received: BLANK123' } } }]];
+  const intentionalBlank = await runApplicationAgent({ page, job: { ...job, id: 'agent-owned-intentional-blank' }, profile, log: () => {} });
+  assert.equal(intentionalBlank.outcome.status, 'applied');
+  assert.equal(await page.evaluate('window.formSends', undefined, undefined, false), 1);
+  assert.equal(script.length, 0);
+
   await page.setContent('<main><form onsubmit="event.preventDefault();window.dateSends++;document.querySelector(\'main\').textContent=\'Application received: DATE123\'"><fieldset><legend>Available start date</legend><label>Month<input id=month></label><label>Day<input id=day></label><label>Year<input id=year></label></fieldset><button id=send>Submit</button></form></main>');
   await page.evaluate('window.dateSends=0', undefined, undefined, false);
   const review = (assessment: string) => ({ name: 'record_application_review', args: { assessment, vacancy: 'Software Developer at Fictional employer, Sydney', documents: 'Fixture requires no documents', unresolved: [],
