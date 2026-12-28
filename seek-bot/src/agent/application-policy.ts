@@ -41,8 +41,12 @@ Saved instructions: "[candidate saved instructions inserted here at runtime]"`;
 
 
 /** The owner-approved system text, with only its saved-instructions slot filled. */
-export function buildApplicationSystemPrompt(savedInstructions: string | undefined, guestEmployerOnly = false, gmailRequiredForRegistration = false): string {
-  const base = AGENT_ONLY_PROMPT.replace('"[candidate saved instructions inserted here at runtime]"', () => JSON.stringify(savedInstructions ?? ''));
+export function buildApplicationSystemPrompt(savedInstructions: string | undefined, guestEmployerOnly = false, gmailRequiredForRegistration = false, omitCoverLetter = false): string {
+  const base = omitCoverLetter
+    ? AGENT_ONLY_PROMPT
+      .replace('Use the selected resume and a tailored cover letter whenever supported, including optional ones.', 'Use the selected resume. Choose the no-cover-letter path when offered, and leave optional letter fields empty.')
+      .split('\n\nCOVER LETTER STYLE:')[0]
+    : AGENT_ONLY_PROMPT.replace('"[candidate saved instructions inserted here at runtime]"', () => JSON.stringify(savedInstructions ?? ''));
   if (guestEmployerOnly) return `${base}\n\n${GUEST_EMPLOYER_INSTRUCTION}`;
   if (gmailRequiredForRegistration) return `${base}\n\nEMPLOYER ACCOUNT CREATION: Create an employer account only through the authentication tools with the candidate’s matching connected Gmail. If the tool reports Gmail is unavailable, look for a guest path and skip the application if registration is required.`;
   return base;

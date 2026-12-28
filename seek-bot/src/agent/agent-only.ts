@@ -292,6 +292,10 @@ async function runApplicationAttempt(options: AgentRunOptions, shared: RecoveryR
         captured:[],actions:[],applicationUrl,submitPressed:false,steps:0,usage:'No model calls.'};
     }
   }
+  const omitOptionalLetter = () => ok(
+    'Candidate policy omits cover letters. This action did not run. Inspect the actual requirements and use the no-letter option or leave the optional letter blank. Stop only if the employer actually requires a letter.',
+    'reobserve',
+  );
   const needsManual = (reason: string): ToolResult => ({kind:'terminal',outcome:{status:'skipped',reason:'needs manual: '+reason}});
   const meter = options.continuation?.meter ?? new ProgressBudget(config.celeris.budgetUsdPerApplication, config.celeris.progressBudgetUsdPerApplication);
   const log = options.log ?? console.log;
@@ -329,6 +333,7 @@ async function runApplicationAttempt(options: AgentRunOptions, shared: RecoveryR
       planEnvironment.COVER_LETTER_INSTRUCTIONS,
       planEnvironment.FREE_EMPLOYER_GUEST_ONLY === 'true' || planEnvironment.EMPLOYER_GUEST_ONLY === 'true',
       planEnvironment.EMPLOYER_GUEST_ONLY === 'false',
+      hasStrictAnswers,
     ) + (hasStrictAnswers ? strictApplicationFormPolicy(config.aiInstructions) : '') },
     // The first two messages survive both observation compaction and budget
     // trimming. Approval is durable candidate data, not a page observation.
@@ -554,7 +559,7 @@ async function runApplicationAttempt(options: AgentRunOptions, shared: RecoveryR
     if (name === 'save_progress') {
       memory.remember(String(args.note));
       if (Array.isArray(args.answers)) ctx.captured = [...new Map([...ctx.captured, ...(args.answers as typeof ctx.captured)].map(answer => [answer.question, answer])).values()];
-      if (args.cover_letter) {
+      if (args.cover_letter && !hasStrictAnswers) {
         const letter = coverLetterForRun(String(args.cover_letter));
         if (letter !== ctx.coverLetter) readiness.invalidate();
         ctx.coverLetter = letter;
@@ -573,7 +578,7 @@ async function runApplicationAttempt(options: AgentRunOptions, shared: RecoveryR
       return prepareEmailApplication(ctx, args);
     }
     if (name === 'prepare_application') {
-      if (hasStrictAnswers && (args.cover_letter || args.cover_letter_file_id)) return needsManual('The application includes a cover letter.');
+      if (hasStrictAnswers && (args.cover_letter || args.cover_letter_file_id)) return omitOptionalLetter();
       if (!reviewingApplications()) return ok('This tool is for Semi auto applications.', 'failed');
       pendingPreparation = name;
       const form = await readSavedForm(ctx.page);
@@ -680,7 +685,7 @@ async function runApplicationAttempt(options: AgentRunOptions, shared: RecoveryR
     if (isExternal(ctx.page.url())) options.job.applicationMode = 'external';
     if (!(await applicationAllowance(isExternal(ctx.page.url())))) return { kind: 'terminal', outcome: { status: 'skipped', reason: 'The account application allowance has been reached.' } };
     if (name === 'add_cover_letter') {
-      if (hasStrictAnswers) return needsManual('The form requests a cover letter.');
+      if (hasStrictAnswers) return omitOptionalLetter();
       if (jobBoardForUrl(ctx.page.url()) !== 'indeed' && !(isolated && options.job.platform === 'indeed')) return ok('This shortcut supports Indeed only. Inspect the current employer form and use normal browser tools.', 'reobserve');
       if (letterShortcutAttempted) return ok('The shortcut was already attempted. Continue with normal browser tools from the current page; do not restart or repeat the shortcut.', 'reobserve');
       letterShortcutAttempted = true;
@@ -766,12 +771,15 @@ async function runApplicationAttempt(options: AgentRunOptions, shared: RecoveryR
     const sendsApplication = args.sends_application === true;
     if (hasStrictAnswers && !ctx.submissionAttempted) {
       if (args.action === 'script' || coordinateClick) return ok('Use observable form controls for applications with an explicit screening policy.', 'failed');
+      if (['fill', 'type'].includes(String(args.action)) && isCoverLetterField(actionLabel) && String(args.value ?? '').trim()) {
+        return omitOptionalLetter();
+      }
       const sending = sendsApplication || args.action === 'press' && /^enter$/i.test(String(args.value ?? args.key ?? '')) && args.sends_application !== false
         || /\b(?:submit|send application|finish application)\b/i.test(actionLabel)
         && (args.action === 'click' || args.action === 'press');
       if (sending) {
         if (ctx.coverLetter || ctx.uploadedDocuments?.some(document => document.coverLetterDigest)) {
-          return needsManual('The application includes a cover letter.');
+          return ok('An earlier action included a cover letter. The application was not sent. Inspect the form, remove the letter or choose the no-letter option, and review the updated form before sending. If a letter is mandatory, report that requirement with the employer evidence.', 'reobserve');
         }
         const review = requestStrictReview(await readSavedForm(ctx.page));
         if (review) return review;
@@ -803,6 +811,7 @@ async function runApplicationAttempt(options: AgentRunOptions, shared: RecoveryR
         if (!Array.isArray(args.file_ids)) throw Error('Provide file_ids from the candidate inventory or create_file, convert_file, render_approved_cover_letter or combine_approved_documents results.');
         const replacements = files.validateReplacements(args.replaces_file_ids);
         const selected = files.uploadSelection(args.file_ids.map(String));
+        if (hasStrictAnswers && selected.length && (isCoverLetterField(actionLabel) || selected.some(file => file.coverLetter || file.coverLetterDigest))) return omitOptionalLetter();
         const input = target(ctx, args);
         let uploadTarget: string;
         const before = await nativeReadback(input).catch(() => null) as { files?: string[] } | null;

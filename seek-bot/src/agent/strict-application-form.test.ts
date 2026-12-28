@@ -63,11 +63,13 @@ test('strict form review lets the agent handle routine fields and requires a fre
 
     await page.setContent('<main><label for="legal">Legal first name *</label><input id="legal" required>' +
       '<label for="consent">I understand and agree to the Privacy Policy.</label><input id="consent" type="checkbox" required>' +
+      '<label for="letter">Optional cover letter</label><textarea id="letter"></textarea>' +
       '<button id="next" onclick="document.getElementById(&quot;salary&quot;).hidden=false">Continue</button>' +
       '<input id="salary" hidden required aria-label="Salary expectations">' +
       '<button id="send" onclick="document.body.dataset.sent=1">Submit application</button></main>');
     const send={name:'browser_click',args:{selector:'#send',sends_application:true}};
     const steps = [
+      {name:'browser_fill',args:{selector:'#letter',value:'Leave this out under the candidate policy.'}},
       {name:'browser_fill',args:{selector:'#legal',value:'Fictional'}},
       {name:'browser_set_checkbox',args:{selector:'#consent',checked:true}},
       send,
@@ -92,11 +94,15 @@ test('strict form review lets the agent handle routine fields and requires a fre
     const next=await runAgentOnlyApplication({page,job,profile,simulation:'isolated-form',log:()=>{}});
     assert.equal(await page.locator('#legal').inputValue(),'Fictional');
     assert.equal(await page.locator('#consent').isChecked(),true);
+    assert.equal(await page.locator('#letter').inputValue(),'');
     assert.equal(await page.locator('#salary').isVisible(),true);
     assert.equal(await page.locator('body').getAttribute('data-sent'),null);
     assert.equal(next.submitPressed,false);
     assert.equal(modelCalls,steps.length,JSON.stringify(next.outcome));
     assert.ok(requestBodies[0].includes('A label alone cannot identify a screening question'));
+    assert.ok(requestBodies[0].includes('Choose the no-cover-letter path when offered'));
+    assert.ok(!requestBodies[0].includes('a tailored cover letter whenever supported'));
+    assert.ok(requestBodies.some(body => body.includes('Candidate policy omits cover letters')));
     assert.ok(requestBodies.at(-1)?.includes('Inspect the application readback'));
     assert.match(JSON.stringify(next.outcome),/Salary expectations/);
   }finally{
