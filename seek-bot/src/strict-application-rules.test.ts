@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -79,6 +79,10 @@ test('the fit reviewer receives full titles and decides whether they match the s
       for (const [index, example] of cases.entries()) {
         const listing = { ...job, id: 'title-review-' + index, title: example.title, url: 'https://fixture.invalid/title/' + index,
           description: (example.description ?? job.description) + ' Hybrid in Sydney.' };
+        writeFileSync(join(dir,'review-history.jsonl'),JSON.stringify({
+          ts:new Date().toISOString(),jobId:listing.id,title:listing.title,company:listing.company,
+          status:'skipped',reason:'Optional letter previously misclassified as mandatory',
+        })+'\n');
         globalThis.fetch = async (_url, init) => {
           requests++;
           const body = JSON.parse(String(init?.body));
@@ -86,6 +90,7 @@ test('the fit reviewer receives full titles and decides whether they match the s
           assert.ok(messages.includes(listing.title));
           assert.ok(messages.includes(listing.description));
           assert.ok(messages.includes(JSON.stringify(instructions)));
+          assert.doesNotMatch(messages, /Optional letter previously misclassified as mandatory/);
 
           if (messages.includes('REVIEW A PROPOSED APPLICATION MATCH')) {
             const decision = example.matches ? 'confirm' : 'skip';

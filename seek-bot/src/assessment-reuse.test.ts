@@ -110,10 +110,10 @@ try {
   config.celeris.baseUrl = oldEndpoint;
   writeFileSync(join(directory, 'review-history.jsonl'), JSON.stringify({ ts: new Date().toISOString(), jobId: jobs[0].id, title: jobs[0].title, company: jobs[0].company, status: 'skipped', reason: 'New history evidence' }) + '\n');
   await rankJobsForReview(jobs, profile);
-  assert.equal(calls - before, 10, 'instructions, search, constraints and history invalidate reuse, while the other provider endpoint does not');
+  assert.equal(calls - before, 9, 'instructions, search and constraints invalidate ranking, while prior form outcomes do not');
   await withApplicationModel({ ...process.env, DATA_DIR: join(directory, 'ranking-other-owner') },
     () => rankJobsForReview(jobs, profile));
-  assert.equal(calls - before, 11);
+  assert.equal(calls - before, 10);
 
   for (const kind of ['missing', 'duplicate', 'foreign', 'score'] as const) {
     malformed = kind;
