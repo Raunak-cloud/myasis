@@ -7,6 +7,9 @@ import { reviewModelIdentity } from './application-model.js';
 import type { ApplyOutcome, CandidateProfile, JobListing } from './types.js';
 import { FIT_ASSESSMENT_VERSION } from './model-versions.js';
 import { loadReviewVerdicts, verdictContext } from './review-verdicts.js';
+import { reviewContentFingerprint } from './review-content.js';
+
+export { reviewContentFingerprint } from './review-content.js';
 
 export type ReviewDisposition = 'external' | 'fit-mismatch' | 'below-score';
 
@@ -46,14 +49,6 @@ export function listingFingerprint(job: JobListing): string {
     // remain present after detail enrichment, so edits invalidate cheaply.
     teaser: normalise(job.teaser),
   });
-}
-
-/** Relative posting ages and source order are not changes to the advert. */
-export function reviewContentFingerprint(job: JobListing): string | undefined {
-  if (!job.description?.trim()) return undefined;
-  return digest({ description: normalise(job.description), title: normalise(job.title), company: normalise(job.company),
-    location: normalise(job.location), salary: normalise(job.salary), workArrangement: normalise(job.workArrangement),
-    inferredMinSalary: job.inferredMinSalary });
 }
 
 function evidenceSignature(): string[] {

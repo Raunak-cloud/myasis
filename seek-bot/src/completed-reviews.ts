@@ -5,7 +5,7 @@ import { applicationKeys } from './application-identity.js';
 import type { JobListing } from './types.js';
 import type { SavedFitAssessment } from './fit-assessment-types.js';
 import { countHealth } from './run-health.js';
-import { reviewContentFingerprint } from './review-cache.js';
+import { reviewContentFingerprint } from './review-content.js';
 
 export const COMPLETED_REVIEWS_FILE = 'completed-job-reviews.jsonl';
 export interface CompletedReview {

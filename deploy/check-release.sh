@@ -5,6 +5,34 @@ cd "$(dirname "$0")/.."
 # Narrow releases use checks specific to the changed feature, with a 60-second
 # test budget. Unknown or mixed releases keep all checks.
 if [[ "${2:-}" =~ ^[a-f0-9]{40}$ ]] && [[ "${3:-}" =~ ^[a-f0-9]{40}$ ]] && [ "$(git rev-parse HEAD)" = "$3" ]; then
+  review_memory_only=1
+  review_memory_changed=0
+  while IFS= read -r path; do
+    case "$path" in
+      seek-bot/src/completed-reviews.ts|seek-bot/src/review-content.ts) review_memory_changed=1 ;;
+      seek-bot/src/completed-reviews.test.ts|seek-bot/src/llm.ts|seek-bot/src/main.ts|seek-bot/src/parallel-ranking.test.ts|seek-bot/src/queue.ts|seek-bot/src/review-budget.test.ts|seek-bot/src/review-cache.ts|seek-bot/src/strict-application-rules.test.ts|deploy/check-release.sh) ;;
+      *) review_memory_only=0 ;;
+    esac
+  done < <(git diff --name-only "$2" "$3")
+  if [ "$review_memory_only" = 1 ] && [ "$review_memory_changed" = 1 ]; then
+    timeout --signal=TERM --kill-after=2s 58s bash -e -c '
+      cd seek-bot
+      node --test dist/completed-reviews.test.js dist/review-cache.test.js dist/parallel-ranking.test.js dist/strict-application-rules.test.js
+      node --test --test-name-pattern="description edits|preference changes|rejection memory|parallel discovery reviews|completed matches|technical fallback|old rejected" dist/review-budget.test.js
+      if [ "$1" = 1 ]; then
+        shopt -s nullglob
+        corpora=(data/users/*/form-corpus)
+        if [ "${#corpora[@]}" -gt 0 ]; then
+          scratch=$(mktemp -d ../output/deploy-review-memory.XXXXXX)
+          trap '\''rm -rf "$scratch"'\'' EXIT
+          node ../deploy/replay-sample.mjs "$scratch/corpus" 10 "$2" "${corpora[@]}"
+          CHROME_PATH="${CHROME_PATH:-/usr/bin/google-chrome-stable}" CELERIS_API_KEY=replay-only node dist/form-replay.js "$scratch/corpus"
+        fi
+      fi
+    ' bash "${1:-0}" "$3"
+    echo 'Targeted listing and preference review checks passed (60-second maximum)'
+    exit 0
+  fi
   run_progress_only=1
   run_progress_changed=0
   while IFS= read -r path; do
