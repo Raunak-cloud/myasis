@@ -468,6 +468,12 @@ const RANKING_TOKENS_PER_JOB = 150;
  * Local validation rejects invented or repeated IDs and unbounded reasons.
  * The token limit is sized to the batch for the same reason.
  */
+function bonusTitleFlexibility(): string {
+  return config.bonusEquivalentTitles
+    ? 'For this bonus run only, apply the standing title list by meaning. Accept genuinely equivalent titles in the same senior data, BI, analytics engineering or reporting function when the duties demonstrate the requested scope. An exact title or an exact printed years-of-experience number is unnecessary for an equivalent role whose senior scope is established by the ad. Continue to enforce explicitly excluded work, work location, pay and mandatory qualifications. Never relax the screening-answer rules.'
+    : '';
+}
+
 async function rankBatch(batch: JobListing[], profile: CandidateProfile): Promise<ReviewPriority[]> {
   const history = recentReviewFeedback();
   const prompt = `${GUARD}
@@ -499,6 +505,7 @@ ${profileBlock(profile)}
 Intended role: ${config.targetRole || 'No single title specified.'}
 Search terms: ${config.keywords.join(', ') || 'None supplied.'}
 Standing instructions: ${config.aiInstructions || 'None.'}
+${bonusTitleFlexibility()}
 Constraints:
 ${constraintsBlock(profile)}
 ${JOB_FIT_POLICY}
@@ -678,7 +685,7 @@ Standing instructions:
 ${JSON.stringify(config.aiInstructions.trim())}
 ${strict ? 'You assess the proposed match using the candidate’s current rules and supporting evidence.' : 'You are the sole matching decision maker.'}
 Evaluate these instructions, qualifications, work arrangements, primary duties and candidate
-evidence together. Resolve conflicts in your analysis before returning your decision.
+evidence together. ${bonusTitleFlexibility()} Resolve conflicts in your analysis before returning your decision.
 Select required provenance passage IDs
 from the supplied current preference source or employer description/summary. Owtomate
 dereferences their original exact text; do not transcribe or paraphrase quote fields.
@@ -807,7 +814,7 @@ broader target-role shorthand or search terms. Current bounded intent governs ov
 CV, general-purpose cover letter, qualification or transferable capability. Such documents can
 support candidateEvidence, but cannot supply a passage attributed to current settings or grant
 permission to pursue a different occupation. Do not treat capability as occupation permission.
-Search keywords define requested job functions. Respect explicit title limits in current instructions. Otherwise accept synonyms
+Search keywords define requested job functions. Respect explicit title limits in current instructions and any authorized one-run title interpretation above. Otherwise accept synonyms
 and title variations within those functions, not unrelated work supported only by the CV.
 Only explicit current instructions may broaden that direction. If current sources truly do not
 bound occupation (for example generic hours/location terms), cite the applicable current
@@ -929,7 +936,7 @@ the final decision using the original candidate evidence and preferences above.
 
 REVIEW A PROPOSED APPLICATION MATCH
 Independently check whether this proposed match complies with the current standing instructions.
-Start with the entire advertised title, the primary work and every relevant exclusion. A supported
+Start with the entire advertised title, the primary work and every relevant exclusion. ${bonusTitleFlexibility()} A supported
 skill or a high score cannot override the candidate's requested role or permission to apply.
 Then check the evidence for work arrangement, pay as described in the full ad, and mandatory
 qualifications. If a requirement calls for a current credential or specific hands-on experience,

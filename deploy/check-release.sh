@@ -12,15 +12,18 @@ if [[ "${2:-}" =~ ^[a-f0-9]{40}$ ]] && [[ "${3:-}" =~ ^[a-f0-9]{40}$ ]] && [ "$(
       seek-bot/src/completed-reviews.ts|seek-bot/src/review-content.ts) review_memory_changed=1 ;;
       seek-bot/src/completed-reviews.test.ts|seek-bot/src/llm.ts|seek-bot/src/main.ts|seek-bot/src/parallel-ranking.test.ts|seek-bot/src/queue.ts|seek-bot/src/review-budget.test.ts|seek-bot/src/review-cache.ts|seek-bot/src/strict-application-rules.test.ts|deploy/check-release.sh) ;;
       seek-bot/src/agent/agent-only.ts|seek-bot/src/agent/application-policy.ts|seek-bot/src/agent/strict-application-form.test.ts) ;;
+      seek-bot/src/config.ts|dashboard/server/bonus-run-policy.ts|dashboard/server/bonus-runs.ts|dashboard/server/bonus-run-policy.test.ts|dashboard/server/bonus-runs.test.ts|dashboard/server/start-run.ts) ;;
       *) review_memory_only=0 ;;
     esac
   done < <(git diff --name-only "$2" "$3")
   if [ "$review_memory_only" = 1 ] && [ "$review_memory_changed" = 1 ]; then
     timeout --signal=TERM --kill-after=2s 58s bash -e -c '
+      (cd dashboard && ../seek-bot/node_modules/.bin/tsx --test server/bonus-run-policy.test.ts) & dashboard_tests=$!
       cd seek-bot
       node --test dist/completed-reviews.test.js dist/review-cache.test.js dist/parallel-ranking.test.js dist/strict-application-rules.test.js
       CHROME_PATH="${CHROME_PATH:-/usr/bin/google-chrome-stable}" node --test dist/agent/strict-application-form.test.js dist/agent/application-policy.test.js
       node --test --test-name-pattern="description edits|preference changes|rejection memory|parallel discovery reviews|completed matches|technical fallback|old rejected" dist/review-budget.test.js
+      wait "$dashboard_tests"
       if [ "$1" = 1 ]; then
         shopt -s nullglob
         corpora=(data/users/*/form-corpus)

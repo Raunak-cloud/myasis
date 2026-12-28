@@ -60,12 +60,15 @@ export async function bonusRunEnvironment(userId:string,runId:string|undefined|n
   ||settings.ALLOW_EXTERNAL_APPLY!=='false'||!/^(seek(?:,indeed)?|indeed)$/.test(settings.PLATFORMS??'')))
   throw Error('This bonus run must be limited to SEEK and Indeed hosted applications.');
  const plan=bonusDiscoveryPlan(row.discovery_plan);
- if(!plan)return {BONUS_RUN_ID:settings.BONUS_RUN_ID};
+ const environment={BONUS_RUN_ID:settings.BONUS_RUN_ID,CAPTCHA_SOLVER:'off'};
+ if(!plan)return environment;
  if(JSON.stringify(bonusDiscoveryPlan(row.operator_options.bonusDiscovery))!==JSON.stringify(plan)
-  ||settings.KEYWORDS!==plan.titles.join(', ')||settings.MAX_EVALUATIONS!==String(plan.maxReviews))
+  ||settings.KEYWORDS!==plan.titles.join(', ')||settings.MAX_EVALUATIONS!==String(plan.maxReviews)
+  ||(plan.seedSeekJobs||settings.DISCOVERY_SEED_JOBS_JSON) && JSON.stringify(plan.seedSeekJobs??[])!==(settings.DISCOVERY_SEED_JOBS_JSON??'[]'))
   throw Error('This bonus run has no matching discovery authorization.');
- return {BONUS_RUN_ID:settings.BONUS_RUN_ID,OPERATOR_BONUS_SEARCH_TITLES:String(plan.titles.length),
-  OPERATOR_MAX_EVALUATIONS:String(BONUS_DISCOVERY_LIMITS.reviews),OPERATOR_RUN_TIMEOUT_MINUTES:String(plan.timeoutMinutes)};
+ return {...environment,OPERATOR_BONUS_SEARCH_TITLES:String(plan.titles.length),
+  OPERATOR_MAX_EVALUATIONS:String(BONUS_DISCOVERY_LIMITS.reviews),OPERATOR_RUN_TIMEOUT_MINUTES:String(plan.timeoutMinutes),
+  ...(plan.allowEquivalentTitles?{OPERATOR_BONUS_EQUIVALENT_TITLES:'true'}:{})};
 }
 /** The source run is supplied by its worker's parent, never by a model draft.
  * A later admin/account status change cannot bill a promised complimentary draft. */

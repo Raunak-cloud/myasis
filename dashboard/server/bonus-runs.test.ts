@@ -66,7 +66,7 @@ try{
  const inputs={BONUS_RUN_ID:extended,MAX_APPS_PER_RUN:'2',MIN_SALARY:'135000',JORA_BETA_ENABLED:'true',PLATFORMS:'seek,jora',
    KEYWORDS:plan.titles.join(', '),MAX_EVALUATIONS:'1000'};
  assert.deepEqual(await bonusRunEnvironment('2','11',inputs),{
-   BONUS_RUN_ID:extended,OPERATOR_BONUS_SEARCH_TITLES:'4',OPERATOR_MAX_EVALUATIONS:'1000',OPERATOR_RUN_TIMEOUT_MINUTES:'120'});
+   BONUS_RUN_ID:extended,CAPTCHA_SOLVER:'off',OPERATOR_BONUS_SEARCH_TITLES:'4',OPERATOR_MAX_EVALUATIONS:'1000',OPERATOR_RUN_TIMEOUT_MINUTES:'120'});
  await assert.rejects(bonusRunEnvironment('2','11',{...inputs,KEYWORDS:'A different job'}),/discovery authorization/);
  await assert.rejects(bonusRunEnvironment('2','11',{...inputs,MAX_EVALUATIONS:'999'}),/discovery authorization/);
  await assert.rejects(bonusRunEnvironment('3','11',inputs),/administrator authorization/);

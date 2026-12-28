@@ -333,7 +333,7 @@ async function prepareAndStart(request: StartRunRequest): Promise<StartRunOutcom
     }
   }
   if (sponsored) overrides.OPERATOR_PLAN = VIP_RUN_PLAN.plan;
-  overrides.DISCOVERY_SEED_JOBS_JSON = JSON.stringify(seeds);
+  overrides.DISCOVERY_SEED_JOBS_JSON = JSON.stringify(bonus?.discovery_plan?.seedSeekJobs ?? seeds);
   overrides.APPLICATION_REVIEW_MODE = request.applicationMode === 'semi-auto' ? 'prepare' : '';
   // A preference-scoped operator batch need not replay earlier Skipped-view
   // choices. Keep those durable choices and explicit prepared approvals intact.

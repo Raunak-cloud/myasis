@@ -228,6 +228,7 @@ export const config = {
    * one, and they never loosen the honesty rules.
    */
   aiInstructions: decodeBase64(process.env.AI_INSTRUCTIONS_B64),
+  bonusEquivalentTitles: extendedBonusDiscovery && process.env.OPERATOR_BONUS_EQUIVALENT_TITLES === 'true',
 
   /**
    * Deliberately conservative. SEEK Pass verification walls and Indeed
