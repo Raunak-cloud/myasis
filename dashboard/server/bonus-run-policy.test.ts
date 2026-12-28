@@ -56,6 +56,11 @@ test('a worker cannot forge bonus authority, target another owner or alter the r
   const extended={...settings,KEYWORDS:'BI Analyst',MAX_EVALUATIONS:'50',DISCOVERY_SEED_JOBS_JSON:JSON.stringify([seed])};
   assert.equal((await bonusRunEnvironment('183','1300',extended)).OPERATOR_BONUS_EQUIVALENT_TITLES,'true');
   await assert.rejects(bonusRunEnvironment('183','1300',{...extended,DISCOVERY_SEED_JOBS_JSON:'[]'}),/discovery authorization/);
+  const listingUrl='https://employer.example/jobs/senior-bi-developer';
+  discoveryPlan=bonusDiscoveryPlan({titles:['BI Developer'],maxReviews:1,timeoutMinutes:20,listingUrl});
+  const direct={...settings,KEYWORDS:'BI Developer',MAX_EVALUATIONS:'1',DIRECT_EXTERNAL_JOB_URL:listingUrl};
+  assert.equal((await bonusRunEnvironment('183','1300',direct)).CAPTCHA_SOLVER,'off');
+  await assert.rejects(bonusRunEnvironment('183','1300',{...direct,DIRECT_EXTERNAL_JOB_URL:listingUrl+'-different'}),/discovery authorization/);
   actor='candidate@bonus.fixture.invalid';await assert.rejects(bonusRunEnvironment('183','1300',settings),/matching administrator/);
  }finally{pool.query=original;if(oldAdmins===undefined)delete process.env.ADMIN_EMAILS;else process.env.ADMIN_EMAILS=oldAdmins;}
 });

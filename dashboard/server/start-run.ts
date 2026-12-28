@@ -388,11 +388,12 @@ async function prepareAndStart(request: StartRunRequest): Promise<StartRunOutcom
   }
   catch (error) { return { ok: false, status: 400, error: (error as Error).message }; }
   let directExternalUrl: string | null = null;
-  if (request.externalUrl !== undefined) {
+  const listingUrl = bonus?.discovery_plan?.listingUrl ?? request.externalUrl;
+  if (listingUrl !== undefined) {
     if (trigger !== 'admin') return { ok: false, status: 403, error: 'Only administrators can start a direct website application.' };
     if (mode !== 'live') return { ok: false, status: 400, error: 'A direct website application must be a live run.' };
     if (request.jobIds !== undefined || selections) return { ok: false, status: 400, error: 'Choose one job URL or a set of saved jobs.' };
-    const checked = await validateExternalJobUrl(request.externalUrl);
+    const checked = await validateExternalJobUrl(listingUrl);
     if (typeof checked !== 'string') return { ok: false, status: 400, error: checked.error };
     const board = jobBoardForUrl(checked);
     if (board) {

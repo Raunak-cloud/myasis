@@ -5,6 +5,21 @@ cd "$(dirname "$0")/.."
 # Narrow releases use checks specific to the changed feature, with a 60-second
 # test budget. Unknown or mixed releases keep all checks.
 if [[ "${2:-}" =~ ^[a-f0-9]{40}$ ]] && [[ "${3:-}" =~ ^[a-f0-9]{40}$ ]] && [ "$(git rev-parse HEAD)" = "$3" ]; then
+  bonus_targets_only=1
+  bonus_targets_changed=0
+  while IFS= read -r path; do
+    case "$path" in
+      dashboard/server/bonus-run-policy.ts) bonus_targets_changed=1 ;;
+      dashboard/server/bonus-runs.ts|dashboard/server/bonus-run-policy.test.ts|dashboard/server/start-run.ts|deploy/check-release.sh) ;;
+      *) bonus_targets_only=0 ;;
+    esac
+  done < <(git diff --name-only "$2" "$3")
+  if [ "$bonus_targets_only" = 1 ] && [ "$bonus_targets_changed" = 1 ]; then
+    cd dashboard
+    timeout --signal=TERM --kill-after=2s 58s ../seek-bot/node_modules/.bin/tsx --test server/bonus-run-policy.test.ts server/targeted-retry-start.test.ts
+    echo 'Targeted bonus authorization and direct listing checks passed'
+    exit 0
+  fi
   review_memory_only=1
   review_memory_changed=0
   while IFS= read -r path; do

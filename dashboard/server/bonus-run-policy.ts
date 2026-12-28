@@ -2,6 +2,7 @@ import type {BonusRunOptions} from '../src/bonus-run.js';
 import type {BillingStatus} from './billing.js';
 import {BONUS_DISCOVERY_LIMITS} from '../../seek-bot/src/run-limits.js';
 import {discoverySeeds} from '../../seek-bot/src/discovery-seeds.js';
+import {nativeBoardPosting} from '../../seek-bot/src/job-board-url.js';
 
 export interface BonusDiscoveryPlan {
  titles: string[];
@@ -9,13 +10,14 @@ export interface BonusDiscoveryPlan {
  timeoutMinutes: number;
  allowEquivalentTitles?: boolean;
  seedSeekJobs?: Array<{id:string;title:string;company:string}>;
+ listingUrl?: string;
 }
 
 /** Internal operator grant. The public bonus request still uses bonusRunOptions. */
 export function bonusDiscoveryPlan(raw: unknown): BonusDiscoveryPlan | null {
  if(raw===null||raw===undefined)return null;
  if(typeof raw!=='object'||Array.isArray(raw))throw Error('Invalid bonus discovery grant.');
- const {titles,maxReviews,timeoutMinutes,allowEquivalentTitles,seedSeekJobs}=raw as Partial<BonusDiscoveryPlan>;
+ const {titles,maxReviews,timeoutMinutes,allowEquivalentTitles,seedSeekJobs,listingUrl}=raw as Partial<BonusDiscoveryPlan>;
  if(!Array.isArray(titles)||!titles.length||titles.length>BONUS_DISCOVERY_LIMITS.titles
   ||titles.some(title=>typeof title!=='string'||!title.trim()||title.length>100||/[,\r\n\x00]/.test(title))
   ||!Number.isSafeInteger(maxReviews)||maxReviews!<1||maxReviews!>BONUS_DISCOVERY_LIMITS.reviews
@@ -25,8 +27,16 @@ export function bonusDiscoveryPlan(raw: unknown): BonusDiscoveryPlan | null {
  if(new Set(clean.map(title=>title.toLowerCase())).size!==clean.length)throw Error('Bonus discovery titles must be unique.');
  if(allowEquivalentTitles!==undefined&&typeof allowEquivalentTitles!=='boolean')throw Error('Invalid bonus title flexibility.');
  const seeds=discoverySeeds(seedSeekJobs).map(({id,title,company})=>({id,title,company}));
+ if(listingUrl!==undefined&&(typeof listingUrl!=='string'||!listingUrl.trim()||listingUrl.length>2000||seeds.length))
+  throw Error('Choose one direct listing or a set of discovery leads.');
+ if(listingUrl!==undefined&&maxReviews!==1)throw Error('A direct bonus run reviews one listing.');
+ const target=listingUrl===undefined?undefined:new URL(listingUrl);
+ if(target&&(target.protocol!=='https:'||target.username||target.password||target.port||target.hash))
+  throw Error('Use a public HTTPS listing URL.');
+ const board=target&&nativeBoardPosting(target.href);
  return {titles:clean,maxReviews:maxReviews!,timeoutMinutes:timeoutMinutes!,
-  ...(allowEquivalentTitles?{allowEquivalentTitles:true}:{}),...(seeds.length?{seedSeekJobs:seeds}:{})};
+  ...(allowEquivalentTitles?{allowEquivalentTitles:true}:{}),...(seeds.length?{seedSeekJobs:seeds}:{}),
+  ...(target?{listingUrl:board?.url??target.href}:{})};
 }
 
 export function bonusRunOptions(raw:unknown):BonusRunOptions {

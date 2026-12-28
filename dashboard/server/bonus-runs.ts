@@ -14,6 +14,7 @@ interface BonusRow {
 export async function createBonusRun(userId:string,actorId:string,raw:unknown,id:string=randomUUID(),discovery?:BonusDiscoveryPlan):Promise<string> {
  const options=bonusRunOptions(raw);
  const plan=bonusDiscoveryPlan(discovery);
+ if(plan?.listingUrl&&options.maxApplications!==1)throw Error('A direct bonus run can submit one application.');
  const actor=await one<{email:string}>('SELECT email FROM users WHERE id=$1 AND blocked_at IS NULL',[actorId]);
  if(!isAdmin(actor?.email))throw Error('An active administrator is required.');
  const owner=await one('SELECT id FROM users WHERE id=$1 AND blocked_at IS NULL',[userId]);
@@ -64,7 +65,8 @@ export async function bonusRunEnvironment(userId:string,runId:string|undefined|n
  if(!plan)return environment;
  if(JSON.stringify(bonusDiscoveryPlan(row.operator_options.bonusDiscovery))!==JSON.stringify(plan)
   ||settings.KEYWORDS!==plan.titles.join(', ')||settings.MAX_EVALUATIONS!==String(plan.maxReviews)
-  ||(plan.seedSeekJobs||settings.DISCOVERY_SEED_JOBS_JSON) && JSON.stringify(plan.seedSeekJobs??[])!==(settings.DISCOVERY_SEED_JOBS_JSON??'[]'))
+ ||(plan.seedSeekJobs||settings.DISCOVERY_SEED_JOBS_JSON) && JSON.stringify(plan.seedSeekJobs??[])!==(settings.DISCOVERY_SEED_JOBS_JSON??'[]')
+ ||(settings.TARGET_BOARD_JOB_URL||settings.DIRECT_EXTERNAL_JOB_URL||'')!==(plan.listingUrl??''))
   throw Error('This bonus run has no matching discovery authorization.');
  return {...environment,OPERATOR_BONUS_SEARCH_TITLES:String(plan.titles.length),
   OPERATOR_MAX_EVALUATIONS:String(BONUS_DISCOVERY_LIMITS.reviews),OPERATOR_RUN_TIMEOUT_MINUTES:String(plan.timeoutMinutes),
