@@ -15,6 +15,22 @@ const job = (id: string, extra: Partial<FixtureJob> = {}): FixtureJob => ({
   url: `https://fixture.invalid/job/${id}`, platform: 'seek', applicationMode: 'hosted', ...extra,
 });
 
+test('verified discovery leads receive a live review even when their search card ranks low',()=>{
+  const lead=job('96600001',{reviewPriority:1,searchPage:2});
+  const fresh=job('second-page', {searchPage:2});
+  const old=process.env.DISCOVERY_SEED_JOBS_JSON;
+  process.env.DISCOVERY_SEED_JOBS_JSON=JSON.stringify([{id:lead.id,title:lead.title,company:lead.company}]);
+  try {
+    const result=run([lead,fresh],{apply:true,cap:1,reviews:1});
+    assert.deepEqual(result.events.filter(event=>event.stage==='fit').map(event=>event.id),[lead.id]);
+    assert.equal(result.history[0]?.jobId,lead.id);
+    assert.equal(result.events.some(event=>event.stage==='search'),false);
+  } finally {
+    if(old===undefined)delete process.env.DISCOVERY_SEED_JOBS_JSON;
+    else process.env.DISCOVERY_SEED_JOBS_JSON=old;
+  }
+});
+
 /** Exercise the compiled main loop with offline boundary adapters, real history
  * and a one-review budget. No browser, model or employer is contacted. */
 function run(jobs: FixtureJob[], options: { targetedIds?:string[]; scope?: 'all' | 'external' | 'hosted'; waiting?: Array<{ job: FixtureJob; questions: BlockedQuestion[] }>; savedAnswers?: unknown[]; attentionOnFit?: { job: FixtureJob; questions: BlockedQuestion[] }; repairTarget?: FixtureJob; priorReviews?: Array<{ job: FixtureJob; description?: string; changedContext?: boolean }>; completed?: Array<{job:FixtureJob;decision:'apply'|'skip'|'uncertain'}>; retries?:TechnicalRetryCandidate[]; prepare?: boolean; approvedIds?: string[]; pendingKeys?: string[]; externalLimit?: number; instructions?: string; history?: AppliedRecord[]; apply?: boolean; queue?: boolean; platform?: 'seek' | 'indeed'; concurrency?: number; workers?: number; cap?: number; reviews?: number; failedParallelSignin?: boolean; cooldownMs?: number; dailyCap?: number; minScore?: number; maxAgeDays?: number; excludedCompanies?: string[]; workArrangements?: string[]; onsiteCity?: string; platforms?: string[]; model?: 'celeris' | 'minimax' } = {}) {
@@ -116,9 +132,9 @@ export const showLiveActivity = async (activity,page) => { record('activity-'+ac
 export const jitter = async () => {};
 `);
     writeFileSync(join(directory, 'llm.mjs'), `
-import { record } from './boundary.mjs';
+import { record, jobs as allJobs } from './boundary.mjs';
 export const reviewKey = job => job.platform+':'+job.id;
-export const rankJobsForReview = async jobs => new Map(jobs.map(job => [reviewKey(job),{priority:job.reviewPriority??90,reason:'Fixture priority'}]));
+export const rankJobsForReview = async listings => new Map(listings.map(job => [reviewKey(job),{priority:job.reviewPriority??allJobs.find(row=>row.id===job.id)?.reviewPriority??90,reason:'Fixture priority'}]));
 export const finishedCoverLetterForJob = async () => 'Fixture letter';
 import { config, loadProfile } from './config.mjs';
 import {reviewContextFingerprint} from ${JSON.stringify(new URL('./review-cache.js',import.meta.url).href)};

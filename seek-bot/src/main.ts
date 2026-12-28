@@ -438,15 +438,16 @@ async function main() {
      * promising, stopped before any job-title search, and then filtered 123
      * of them out as "outside run scope", so new search terms were never searched.
      */
+    const seeded = discoverySeeds(process.env.DISCOVERY_SEED_JOBS_JSON ? JSON.parse(process.env.DISCOVERY_SEED_JOBS_JSON) : undefined);
+    const seededKeys = new Set(seeded.map(listingKey));
     const isPromising = (job: JobListing): boolean =>
       passesListingAge(job, config.rules.maxAgeDays) && !priorRejections.has(listingKey(job)) && !(job.applicationMode && job.applicationMode !== 'unknown' && outsideScope(job.applicationMode))
-      && (!rankingAvailable || (reviewPriorities.get(reviewKey(job))?.priority ?? 0) >= priorityFloor);
+      && (seededKeys.has(listingKey(job)) || !rankingAvailable || (reviewPriorities.get(reviewKey(job))?.priority ?? 0) >= priorityFloor);
 
     // Sign in before querying date-filtered searches. Homepage recommendations
     // have no date filter and are deliberately not part of automatic discovery.
     const targeted: Array<{ job_id: string; title: string; company: string }> = JSON.parse(process.env.TARGET_SEEK_JOBS ?? '[]');
     const targetedIndeed: typeof targeted = JSON.parse(process.env.TARGET_INDEED_JOBS ?? '[]');
-    const seeded = discoverySeeds(process.env.DISCOVERY_SEED_JOBS_JSON ? JSON.parse(process.env.DISCOVERY_SEED_JOBS_JSON) : undefined);
     if (repairTarget && (!repairTarget.id || !repairTarget.url || !repairTarget.title || !repairTarget.company
       || !repairTarget.platform || platforms.length !== 1 || platforms[0].id !== repairTarget.platform)) throw new Error('Invalid repair retry target.');
     const selectedAccepted: JobListing[] = [];
@@ -576,6 +577,10 @@ async function main() {
       const scoped = scopeRank(a) - scopeRank(b);
       if (scoped) return scoped;
       if (a.source === 'chosen' || b.source === 'chosen') return a.source === b.source ? 0 : a.source === 'chosen' ? -1 : 1;
+      // A lead is a request to read the live listing. An incomplete card
+      // should not bury it behind all pages of broad discovery.
+      const lead = Number(seededKeys.has(listingKey(b))) - Number(seededKeys.has(listingKey(a)));
+      if (lead) return lead;
       const known = Number(priorRejections.has(listingKey(a))) - Number(priorRejections.has(listingKey(b)));
       if (known) return known;
       const priority = discoveryReviewOrder({ priority: reviewPriorities.get(reviewKey(a))?.priority ?? 0,

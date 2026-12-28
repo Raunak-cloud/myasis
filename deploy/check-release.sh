@@ -23,7 +23,7 @@ if [[ "${2:-}" =~ ^[a-f0-9]{40}$ ]] && [[ "${3:-}" =~ ^[a-f0-9]{40}$ ]] && [ "$(
       node --test dist/completed-reviews.test.js dist/review-cache.test.js dist/parallel-ranking.test.js dist/strict-application-rules.test.js
       node dist/assessment-reuse.test.js
       CHROME_PATH="${CHROME_PATH:-/usr/bin/google-chrome-stable}" node --test dist/agent/strict-application-form.test.js dist/agent/application-policy.test.js
-      node --test --test-name-pattern="description edits|preference changes|rejection memory|parallel discovery reviews|completed matches|technical fallback|old rejected" dist/review-budget.test.js
+      node --test --test-name-pattern="description edits|preference changes|rejection memory|parallel discovery reviews|completed matches|technical fallback|old rejected|verified discovery leads" dist/review-budget.test.js
       wait "$dashboard_tests"
       if [ "$1" = 1 ]; then
         shopt -s nullglob
