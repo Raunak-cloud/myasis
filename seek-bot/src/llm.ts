@@ -557,7 +557,7 @@ export async function rankJobsForReview(
   options: { batchSize?: number; concurrency?: number } = {},
 ): Promise<Map<string, ReviewPriority>> {
   const ranked = new Map<string, ReviewPriority>();
-  const reviewContext = strictApplicationRules(config.aiInstructions) ? reviewContextFingerprint(profile) : undefined;
+  const reviewContext = reviewContextFingerprint(profile);
   const unseen = jobs.filter(job => {
     const prior = completedReview(job, reviewContext);
     if (!prior) return true;
@@ -628,7 +628,8 @@ export function assessFit(job: JobListing, profile: CandidateProfile): Promise<F
       decision:'skip',shouldApply:false,matchScore:0,reason:duplicateReview.reason,
       evidence:[JSON.stringify(duplicateReview.evidence)],injectionSuspected:false} as FitAssessment);
     const strict = strictApplicationRules(config.aiInstructions);
-    if (!strict) return reuseCompletedReview(job, () => assessFitScoped(job, profile));
+    const reviewContext = reviewContextFingerprint(profile);
+    if (!strict) return reuseCompletedReview(job, () => assessFitScoped(job, profile), reviewContext);
     const reject = (reason: string): FitAssessment => ({
       decision: 'skip', shouldApply: false, matchScore: 0, reason, evidence: [], injectionSuspected: false,
     });
@@ -643,7 +644,7 @@ export function assessFit(job: JobListing, profile: CandidateProfile): Promise<F
         return reject('The review did not establish a clear fit for the candidate’s strict requirements.');
       }
       return fit;
-    }, reviewContextFingerprint(profile));
+    }, reviewContext);
   });
 }
 async function assessFitScoped(job: JobListing, profile: CandidateProfile): Promise<FitAssessment> {

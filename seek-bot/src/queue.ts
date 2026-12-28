@@ -163,12 +163,6 @@ async function build() {
       .map(job => ({ ...job, discoveryFingerprint: listingFingerprint(job) }))
       .filter((j) => !known.has(j.id))
       .filter((j) => !index.hasApplication(j))
-      .filter(job => {
-        const prior = completedReview(job);
-        if (prior ? prior.assessment.shouldApply : !reviewCache.reviewed(job)) return true;
-        bump('already reviewed');
-        return false;
-      })
       .filter((job) => {
         const prior = reviewCache.suppression(job, reviewContext);
         if (!prior) return true;
@@ -223,7 +217,7 @@ async function build() {
         bump(excluded.replace(/:.*/, '').trim());
         continue;
       }
-      const previouslyReviewed = Boolean(completedReview(job));
+      const previouslyReviewed = Boolean(completedReview(job, reviewContext));
       if (!previouslyReviewed) evaluated++;
       const fit = await assessFit(job, profile);
       if (!previouslyReviewed && fit.reviewReused) evaluated--;

@@ -221,7 +221,6 @@ async function main() {
   });
   const reviewContext = reviewContextFingerprint(profile);
   const strictRules = strictApplicationRules(config.aiInstructions);
-  const strictReviewContext = strictRules ? reviewContext : undefined;
   const applicationSkips = new ApplicationSkipMemory();
   const rememberExistingApplication = (job: JobListing, reason: string) => {
     if (index.hasApplication(job)) return;
@@ -382,8 +381,8 @@ async function main() {
           continue;
         }
 
-        const completed = completedReview(job, strictReviewContext);
-        if ((completed ? !completed.assessment.shouldApply : !strictRules && reviewCache.reviewed(job)) && !approvedApplication(job) && job.source !== 'chosen') {
+        const completed = completedReview(job, reviewContext);
+        if (completed && !completed.assessment.shouldApply && !approvedApplication(job) && job.source !== 'chosen') {
           bump('already reviewed');
           continue;
         }
@@ -934,7 +933,7 @@ async function main() {
       // Claim capacity before the first await. Page reads now overlap, but the
       // evaluation allowance remains one run-wide budget. Unusable reads return
       // their reservation in finally, including navigation failures and walls.
-      const previouslyReviewed = Boolean(completedReview(stub, strictReviewContext));
+      const previouslyReviewed = Boolean(completedReview(stub, reviewContext));
       const revalidating = priorRejections.has(listingKey(stub)) || previouslyReviewed;
       if (!revalidating) { evaluated++; reviewReservations.add(reviewReservationKey(stub)); }
       let retained = false;
@@ -1003,6 +1002,12 @@ async function main() {
             return;
           }
 
+          const completed = completedReview(job, reviewContext);
+          if (completed && !completed.assessment.shouldApply && !explicitlyRequested(stub)) {
+            bump('already reviewed');
+            return;
+          }
+
           // No instruction/model call, reading pause or retained review slot
           // for an unchanged rejection, including description-only rechecks.
           if (!strictRules && !approvedApplication(stub) && stub.source !== 'chosen' && reviewCache.suppression(job, reviewContext)) {
@@ -1010,18 +1015,13 @@ async function main() {
             console.log(`  - unchanged rejection: ${jobLabel(job)} (no AI review)`);
             return;
           }
-          if (revalidating && !previouslyReviewed) {
-            if (evaluated >= config.limits.maxEvaluations) { reviewStopped = true; return; }
-            evaluated++;
-            reviewReservations.add(reviewReservationKey(stub));
-          }
 
           /**
            * Reading pace, not network pace. At 1–3 s a hundred job ads went by in
            * fifteen minutes, and Cloudflare challenges are partly rate-based — the
            * one that blocked a run appeared on a plain search page.
            */
-          if (!adapter.apiDiscovery && !approvedApplication(stub) && !previouslyReviewed) await jitter(5000, 8000);
+          if (!adapter.apiDiscovery && !approvedApplication(stub) && !completed) await jitter(5000, 8000);
           if (limitReached()) return;
 
           /**
@@ -1078,6 +1078,12 @@ async function main() {
           // every await before starting another call; page reading stays parallel.
           while (!limitReached() && pendingFits.length >= config.limits.fitConcurrency) await flushFits();
           if (limitReached()) return;
+
+          if (revalidating && !completedReview(job, reviewContext)) {
+            if (evaluated >= config.limits.maxEvaluations) { reviewStopped = true; return; }
+            evaluated++;
+            reviewReservations.add(reviewReservationKey(stub));
+          }
 
           const heuristic = searchOnly ? scoreJob(job, profile) : null;
           const priority = reviewPriorities.get(reviewKey(job));
@@ -1176,8 +1182,9 @@ async function main() {
           if (isApplicationOnlyPlatform(job.platform ?? 'seek')) job.applicationMode = 'external';
           if(skipExistingApplication(job) || waitingOnCandidate(job) || stoppedPlatform(job.platform??'seek')
             || deterministicExclusion(job) || job.applicationMode&&job.applicationMode!=='unknown'&&outsideScope(job.applicationMode))continue;
-          if (strictRules) {
-            // A previously approved form cannot reuse a review of old preferences.
+          const previous = currentFitReview(job, profile);
+          if (strictRules || (!previous && !retry.approval)) {
+            // A saved form must satisfy current preferences before it can be retried.
             let fresh: FitAssessment;
             try { fresh = await assessFit(job, profile); }
             catch (error) { console.warn('Saved match could not be rechecked:', (error as Error).message); continue; }
@@ -1192,14 +1199,11 @@ async function main() {
             candidates.push({job,score:fresh.matchScore,why:fresh.reason,reasons:fresh.evidence,retry});
             continue;
           }
-          const saved=completedReview(job)?.assessment;
-          const previous=saved ? {score:saved.matchScore,reason:saved.reason,evidence:saved.evidence,
-            roleFitCheck:saved.roleFitCheck,workArrangementCheck:saved.workArrangementCheck}:job.fitReview;
-          if(!previous)continue;
-          job.fitReview={...previous,contentFingerprint:reviewContentFingerprint(job)??job.fitReview?.contentFingerprint??'',contextFingerprint:reviewContext};
-          candidates.push({job,score:previous.score,why:previous.reason,reasons:previous.evidence,retry});
+          const matched = previous ?? job.fitReview;
+          if (!matched) continue;
+          candidates.push({job,score:matched.score,why:matched.reason,reasons:matched.evidence,retry});
         }
-        if(batch.length)console.log(`Retrying up to ${batch.length} saved matches after finding ${qualified} matching jobs online. No new matching reviews are needed.`);
+        if(batch.length)console.log(`Retrying up to ${batch.length} saved matches after finding ${qualified} matching jobs online.`);
         workChanged();
       })();
       await retryFallback;

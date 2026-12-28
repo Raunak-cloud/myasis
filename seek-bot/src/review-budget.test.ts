@@ -120,10 +120,11 @@ import { record } from './boundary.mjs';
 export const reviewKey = job => job.platform+':'+job.id;
 export const rankJobsForReview = async jobs => new Map(jobs.map(job => [reviewKey(job),{priority:job.reviewPriority??90,reason:'Fixture priority'}]));
 export const finishedCoverLetterForJob = async () => 'Fixture letter';
-import { config } from './config.mjs';
+import { config, loadProfile } from './config.mjs';
+import {reviewContextFingerprint} from ${JSON.stringify(new URL('./review-cache.js',import.meta.url).href)};
 import {completedReview} from ${JSON.stringify(new URL('./completed-reviews.js',import.meta.url).href)};
 export const assessFit = async job => {
-  const saved=completedReview(job);if(saved){record('fit-reused',job.id);return {...saved.assessment,reviewReused:true};}
+  const saved=completedReview(job,reviewContextFingerprint(loadProfile()));if(saved){record('fit-reused',job.id);return {...saved.assessment,reviewReused:true};}
   record('fit',job.id);
   const updatedAttention=${JSON.stringify(options.attentionOnFit ? attention([options.attentionOnFit]) : null)};
   if(updatedAttention && job.id===updatedAttention.items[0].jobId) {
@@ -186,7 +187,7 @@ const {loadProfile}=await import('./config.mjs');
 const {reviewCacheMetadata,reviewContextFingerprint}=await import(${JSON.stringify(new URL('./review-cache.js', import.meta.url).href)});
 const context=reviewContextFingerprint(loadProfile());
 const {rememberCompletedReview}=await import(${JSON.stringify(new URL('./completed-reviews.js',import.meta.url).href)});
-for(const item of ${JSON.stringify(options.completed ?? [])})rememberCompletedReview(item.job,{decision:item.decision,shouldApply:item.decision==='apply',matchScore:90,reason:'Prior completed fit',evidence:['Fixture'],injectionSuspected:false});
+for(const item of ${JSON.stringify(options.completed ?? [])})rememberCompletedReview({...item.job,description:item.job.description??'Build software in Sydney.'},{decision:item.decision,shouldApply:item.decision==='apply',matchScore:90,reason:'Prior completed fit',evidence:['Fixture'],injectionSuspected:false},context);
 const priors=${JSON.stringify(options.priorReviews ?? [])};
 writeFileSync(new URL('./review-cache.jsonl',import.meta.url),priors.map(prior=>JSON.stringify({
   ...reviewCacheMetadata({...prior.job,description:prior.description??'Build software in Sydney.'},'fit-mismatch',prior.changedContext?'old-context':context,null),
@@ -556,19 +557,19 @@ test('old rejected recommendations cannot consume the only review before a fresh
   assert.ok(result.history.some(record => record.jobId === fresh.id && record.submittedByMyasis));
 });
 
-test('completed rejections use no model call or review slot even after full-description edits', () => {
+test('description edits reopen a rejected job while unchanged rejections use no review slot', () => {
   const old = job('unchanged');
   const changed = job('changed', { detailDescription: 'A genuinely different job description.' });
   const result = run([old, changed], { apply: true, reviews: 1, cap: 1, priorReviews: [{ job: old }, { job: changed }] });
-  assert.deepEqual(result.events.filter(event => event.stage === 'fit').map(event => event.id), []);
-  assert.match(result.output, /already reviewed/);
-  assert.equal(result.events.filter(event => event.stage === 'detail').length,0);
+  assert.deepEqual(result.events.filter(event => event.stage === 'fit').map(event => event.id), [changed.id]);
+  assert.match(result.output, /unchanged rejection/);
+  assert.equal(result.events.filter(event => event.stage === 'detail').length,2);
 });
 
-test('completed rejections survive candidate changes and explicit user choices still bypass them', () => {
+test('preference changes reopen rejected jobs and explicit user choices still bypass them', () => {
   const changed = job('profile-change');
   const result = run([changed], { priorReviews: [{ job: changed, changedContext: true }] });
-  assert.deepEqual(result.events.filter(event => event.stage === 'fit').map(event => event.id), []);
+  assert.deepEqual(result.events.filter(event => event.stage === 'fit').map(event => event.id), [changed.id]);
   const chosen = job('chosen', { source: 'chosen' });
   const override = run([chosen], { apply: true, priorReviews: [{ job: chosen }] });
   assert.ok(override.history.some(record => record.jobId === chosen.id));
@@ -581,16 +582,17 @@ test('rejection memory is scoped by board even when both boards reuse the same j
   assert.deepEqual(result.events.filter(event => event.stage === 'fit').map(event => event.id), [other.id]);
 });
 
-test('parallel discovery skips completed rejections and preserves its review allowance', () => {
+test('parallel discovery reviews changed ads within the review allowance', () => {
   const old = job('old-seek', { detailDelayMs: 40 });
   const changed = job('changed-indeed', { platform: 'indeed', detailDescription: 'Changed requirements.' });
   const result = run([old, changed], { apply: true, workers: 2, reviews: 1, cap: 1, priorReviews: [{ job: old }, { job: changed }] });
-  assert.deepEqual(result.events.filter(event => event.stage === 'fit').map(event => event.id), []);
-  assert.equal(result.events.filter(event => event.stage === 'detail').length,0);
+  assert.deepEqual(result.events.filter(event => event.stage === 'fit').map(event => event.id), [changed.id]);
 });
 
 test('completed matches remain applyable and do not consume the new-review allowance',()=>{
-  const matched=job('past-match'),rejected=job('past-rejection'),fresh=job('fresh-review');
+  const matched=job('past-match',{description:'Build software in Sydney.'});
+  const rejected=job('past-rejection',{description:matched.description});
+  const fresh=job('fresh-review');
   const result=run([matched,rejected,fresh],{apply:true,reviews:1,cap:2,
     completed:[{job:matched,decision:'apply'},{job:rejected,decision:'skip'}]});
   assert.deepEqual(result.events.filter(x=>x.stage==='fit').map(x=>x.id),[fresh.id]);
@@ -610,10 +612,10 @@ test('Get Owtomated can complete 200 new reviews and never starts review 201',()
 const retryMatch=(listing:FixtureJob):TechnicalRetryCandidate=>({key:`${listing.platform}:${listing.id}`,reason:'Browser disconnected before submission',failedAt:new Date().toISOString(),
  job:{...listing,fitReview:{score:90,reason:'Previously matched',evidence:['Saved match'],contentFingerprint:'old',contextFingerprint:'old'}}});
 
-test('technical fallback tries fresh matches first, then fills only the matching shortfall without another review',()=>{
- const old=job('old-failure'),fresh=job('fresh-match');
+test('technical fallback tries fresh matches first, then rechecks stale saved fits',()=>{
+ const old=job('old-failure',{description:'Build software in Sydney.'}),fresh=job('fresh-match');
  const result=run([old,fresh],{apply:true,cap:2,reviews:2,retries:[retryMatch(old)]});
- assert.deepEqual(result.events.filter(x=>x.stage==='fit').map(x=>x.id),[fresh.id]);
+ assert.deepEqual(result.events.filter(x=>x.stage==='fit').map(x=>x.id),[fresh.id,old.id]);
  assert.deepEqual(result.events.filter(x=>x.stage==='apply').map(x=>x.id),[fresh.id,old.id]);
  assert.equal(result.events.filter(x=>x.stage==='retry-fallback').length,1);
  assert.equal(result.events.find(x=>x.stage==='retry-fallback')?.shortfall,1);

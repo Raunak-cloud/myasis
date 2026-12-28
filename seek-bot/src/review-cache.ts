@@ -52,7 +52,8 @@ export function listingFingerprint(job: JobListing): string {
 export function reviewContentFingerprint(job: JobListing): string | undefined {
   if (!job.description?.trim()) return undefined;
   return digest({ description: normalise(job.description), title: normalise(job.title), company: normalise(job.company),
-    location: normalise(job.location), salary: normalise(job.salary), workArrangement: normalise(job.workArrangement) });
+    location: normalise(job.location), salary: normalise(job.salary), workArrangement: normalise(job.workArrangement),
+    inferredMinSalary: job.inferredMinSalary });
 }
 
 function evidenceSignature(): string[] {
@@ -180,14 +181,6 @@ export class ReviewCache {
     if ((entry.disposition === 'fit-mismatch' || entry.disposition === 'below-score')
       && entry.contextFingerprint !== contextFingerprint) return null;
     return entry;
-  }
-
-  /** Legacy completed rejections remain final for this account. The card
-   * fingerprint includes the source, so equal IDs on other boards stay separate. */
-  reviewed(job: JobListing): ReviewCacheEntry | null {
-    const fingerprint=job.discoveryFingerprint ?? listingFingerprint(job);
-    const entry=this.entries.get(`${job.id}:${fingerprint}`);
-    return entry && entry.disposition !== 'external' ? entry : null;
   }
 
   suppression(job: JobListing, contextFingerprint: string): ReviewCacheEntry | null {

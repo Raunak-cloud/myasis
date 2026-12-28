@@ -10,6 +10,7 @@ Object.assign(process.env, {
 });
 const { rankJobsForReview, reviewKey } = await import('./llm.js');
 const { rememberCompletedReview } = await import('./completed-reviews.js');
+const { reviewContextFingerprint } = await import('./review-cache.js');
 const originalFetch = globalThis.fetch;
 after(() => {
   globalThis.fetch = originalFetch;
@@ -19,7 +20,7 @@ const profile = { name: 'Fixture', phone: '', email: '', nationality: '', expect
   willingToRelocate: false, experienceSummary: 'Web development', skills: ['TypeScript'], excludedDomains: [], securityClearance: '' };
 const jobs = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => ({
   id: `${prefix}-${i}`, platform: 'indeed' as const, title: 'Developer', company: 'Fixture', location: 'Sydney',
-  url: `https://fixture.invalid/${prefix}/${i}`,
+  url: `https://fixture.invalid/${prefix}/${i}`, description: 'Develop Typescript applications.',
 }));
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 async function until(predicate: () => boolean): Promise<void> {
@@ -56,10 +57,10 @@ test('mixed batches rank only jobs without a saved review and keep the saved pas
   const [matched, rejected, newJob] = jobs('mixed', 3);
   rememberCompletedReview(matched, {
     decision: 'apply', shouldApply: true, matchScore: 73, reason: 'Saved match', evidence: [], injectionSuspected: false,
-  });
+  }, reviewContextFingerprint(profile));
   rememberCompletedReview(rejected, {
     decision: 'skip', shouldApply: false, matchScore: 25, reason: 'Saved rejection', evidence: [], injectionSuspected: false,
-  });
+  }, reviewContextFingerprint(profile));
   const fixture = stub();
   fixture.release();
   const ranked = await rankJobsForReview([matched, rejected, newJob], profile);

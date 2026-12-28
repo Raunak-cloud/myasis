@@ -43,13 +43,12 @@ test('a changed policy cannot reuse a completed match',async()=>{
   try{
     await withApplicationModel({DATA_DIR:dir,AI_INSTRUCTIONS_B64:Buffer.from(instructions).toString('base64')},async()=>{
       const old = 'a'.repeat(64), current = 'b'.repeat(64);
-      rememberCompletedReview(job,full);
       rememberCompletedReview(job,full,old);
       assert.equal(completedReview(job,current),undefined);
       const rejected=await reuseCompletedReview(job, async()=>({...full,decision:'skip',shouldApply:false}),current);
       assert.equal(rejected.shouldApply,false);
       assert.equal((await reuseCompletedReview(job,async()=>{throw Error('unexpected recheck');},current)).reviewReused,true);
-      assert.equal(completedReview(job)?.assessment.shouldApply,true);
+      assert.equal(completedReview(job,old)?.assessment.shouldApply,true);
     });
   }finally{config.aiInstructions=previous;rmSync(dir,{recursive:true,force:true});}
 });
