@@ -6,6 +6,7 @@ import { config } from './config.js';
 import { reviewModelIdentity } from './application-model.js';
 import type { ApplyOutcome, CandidateProfile, JobListing } from './types.js';
 import { FIT_ASSESSMENT_VERSION } from './model-versions.js';
+import { COMPANY_IDENTITY_VERSION } from './company-identity.js';
 import { loadReviewVerdicts, verdictContext } from './review-verdicts.js';
 import { reviewContentFingerprint } from './review-content.js';
 
@@ -88,6 +89,7 @@ export function reviewContextFingerprint(profile: CandidateProfile): string {
     ...(strictApplicationRules(config.aiInstructions) ? { strictStandingRulesVersion: 4 } : {}),
     excludedCompanies: config.excludedCompanies,
     rules: config.rules,
+    ...(config.excludedCompanies.length ? { companyIdentityVersion: COMPANY_IDENTITY_VERSION } : {}),
     search: config.search,
     minScore: config.rules.minScore,
     applicationModel: reviewModelIdentity(),

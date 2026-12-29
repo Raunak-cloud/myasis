@@ -21,7 +21,7 @@ test('a typo only excludes after AI selects shared-ABN evidence',async()=>{
  let calls=0;
  const r=new CompanyIdentityResolver(async prompt=>{calls++;const d=data(prompt);return {decision:'excluded',exclusionId:'exclusion-0',reason:'The full name and typo resolve to the same legal entity.',evidenceIds:d.registryEvidence.map(e=>e.id)};},async()=>[row('Commonwealth Bank of Australia','48123123124')]);
  const result=await r.resolve({...input,company:'Commonwealth Bank of Australia',exclusions:['Commonweath Bank']});
- assert.equal(result.decision,'excluded');assert.equal(result.method,'ai');assert.equal(calls,1);
+ assert.equal(result.decision,'excluded');assert.equal(result.method,'ai');assert.equal(calls,2);
 });
 test('clear decisions bind exclusion references from cited sources without unnecessary model bookkeeping',async()=>{
  const r=new CompanyIdentityResolver(async prompt=>{const d=data(prompt);return {decision:'clear',exclusionId:'',reason:'Distinct registered employers.',evidenceIds:d.registryEvidence.map(e=>e.id)};},async name=>[row(name,name.startsWith('WesTrac')?'63009342572':'33007457141')]);
@@ -30,7 +30,7 @@ test('clear decisions bind exclusion references from cited sources without unnec
 test('AI can identify a nonlexical alias without a fixed registry-proof requirement',async()=>{
  let calls=0;
  const r=new CompanyIdentityResolver(async prompt=>{calls++;const d=data(prompt);return {decision:'excluded',exclusionId:'exclusion-0',reason:'Verified business name and entity name share an ABN.',evidenceIds:d.registryEvidence.map(e=>e.id)};},async name=>[row(name)]);
- assert.equal((await r.resolve({...input,company:'Distinct Current Brand',exclusions:['Historic Identity']})).decision,'excluded');assert.equal(calls,1);
+ assert.equal((await r.resolve({...input,company:'Distinct Current Brand',exclusions:['Historic Identity']})).decision,'excluded');assert.equal(calls,2);
 });
 test('canonical-name research stays bound to the original party and fixed registry',async()=>{
  let calls=0;const queries:string[]=[];
@@ -98,6 +98,32 @@ test('a model clearance survives incomplete optional research with a long exclus
   },async name=>name==='Talent Insights Group Pty Ltd'&&!covered?[]:[row(name,name==='Talent Insights Group Pty Ltd'?'60610702764':'29161376638')]);
   assert.equal((await r.resolve({...input,company:'Different Recruitment Brand',exclusions:sevenExclusions})).decision,'clear');
  }
+});
+
+test('a fuzzy registry hit cannot end the review before the advert identity is reconsidered',async()=>{
+ let calls=0;
+ const excluded='Summit Data Recruitment Pty Ltd';
+ const r=new CompanyIdentityResolver(async prompt=>{
+  const d=data(prompt);
+  calls++;
+  if(calls===1)return {
+   decision:'excluded',exclusionId:'exclusion-0',reason:'Similar recruiting names.',
+   evidenceIds:d.registryEvidence.filter(e=>e.name===excluded).map(e=>e.id),
+   research:[{party:'employer',name:'Summit International Pty Ltd'}],
+  };
+  assert.match(prompt,/Provisional exclusion/);
+  assert.match(prompt,/jobs@summitinternational\.example/);
+  assert.ok(d.registryEvidence.some(e=>e.name==='Summit International Pty Ltd'&&e.query==='Summit'));
+  return {decision:'clear',exclusionId:'',reason:'The advertised recruiter is a different business.',
+   evidenceIds:d.registryEvidence.map(e=>e.id),research:[]};
+ },async name=>{
+  if(name==='Summit International Pty Ltd')return [row(name,'33007457141')];
+  return [row(excluded,'60610702764')];
+ });
+ const result=await r.resolve({...input,company:'Summit',exclusions:[excluded],
+  employerEvidence:'Apply through Summit or contact jobs@summitinternational.example.'});
+ assert.equal(result.decision,'clear');
+ assert.equal(calls,2);
 });
 
 test('registry identifiers inform the model without a separate code verdict',async()=>{
