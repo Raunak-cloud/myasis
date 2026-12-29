@@ -890,7 +890,7 @@ async function runApplicationAttempt(options: AgentRunOptions, shared: RecoveryR
       case 'wait': {
         if (!hasWaitCondition(args)) throw new Error('Provide a current target for action=wait, or wait={locator/state/url} for a follow-up condition. timeout_ms is a maximum, not a delay.');
         const waitNote = await waitAfterAction(ctx.page, args);
-        return ok(waitNote || 'Native wait completed; inspect the current page.', waitNote ? 'reobserve' : undefined);
+        return ok(waitNote || 'The requested condition is already satisfied. Inspect the fresh page. If it has not advanced, choose the next expected change instead of repeating this wait.', 'reobserve');
       }
       case 'scroll': await nativeScroll(ctx.page, args); break;
       case 'press': assertBrowserOperationActive();browserEffectEpoch++;if (hasBrowserTarget(args)) await target(ctx, args).press(value, browserOperationOptions()); else await ctx.page.keyboard.press(value); break;
