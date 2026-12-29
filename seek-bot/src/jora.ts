@@ -87,3 +87,37 @@ export function parseJoraDetail(html: string, stub: JobListing): { job: JobListi
     location: clean(root.querySelector('#company-location-container .location')?.textContent) || stub.location,
     ageDays: parseAgeDays(clean(root.querySelector('#job-meta .listed-date')?.textContent)) ?? stub.ageDays } };
 }
+
+/** Workinitiatives publishes imported vacancies alongside its own. The
+ * public page payload retains the original application URL for an import. */
+export function workinitiativesSource(html: string, url: URL, title: string): string | undefined {
+  const id = url.pathname.match(/^\/job\/[^/]+\/(\d+)\//)?.[1];
+  if (!id) return undefined;
+  const { document } = parseHTML(html);
+  const payloads = [...document.querySelectorAll('script')].map(script =>
+    script.textContent?.match(/^\s*self\.__next_f\.push\((\[.*\])\)\s*;?\s*$/s)?.[1]);
+  for (const payload of payloads) {
+    if (!payload) continue;
+    let chunk: unknown;
+    try { chunk = JSON.parse(payload); } catch { continue; }
+    if (!Array.isArray(chunk) || chunk[0] !== 1 || typeof chunk[1] !== 'string') continue;
+    for (const row of chunk[1].split('\n')) {
+      const record = row.match(/^[\da-f]+:(\[.*\])$/i)?.[1];
+      if (!record) continue;
+      let data: unknown;
+      try { data = JSON.parse(record); } catch { continue; }
+      const pending: unknown[] = [data];
+      while (pending.length) {
+        const item = pending.pop();
+        if (Array.isArray(item)) { pending.push(...item); continue; }
+        if (!item || typeof item !== 'object') continue;
+        const props = item as Record<string, unknown>;
+        if (String(props.id) === id && typeof props.title === 'string'
+          && clean(props.title).toLowerCase() === clean(title).toLowerCase()
+          && typeof props.apply_url === 'string' && props.apply_url) return props.apply_url;
+        pending.push(...Object.values(props));
+      }
+    }
+  }
+  return undefined;
+}
