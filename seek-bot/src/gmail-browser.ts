@@ -8,6 +8,7 @@ import { verificationBrowserSearchPlan } from './gmail-verification-policy.js';
 
 const routes = new Map<string, { port: number; account: string; active: boolean; browser?: Promise<Browser>; tail: Promise<unknown>; pages: Set<Page> }>();
 const THREAD_ROWS = 'tr[data-thread-id], tr[data-legacy-thread-id], tr [data-legacy-thread-id], tr [data-thread-id]';
+const EMPTY_SEARCH_TEXT = 'no conversations found|no results found|no conversations match|no messages matched your search|no exact matches';
 const ERROR_NAMES = new Set(['Error', 'TimeoutError', 'TargetClosedError', 'ProtocolError', 'TypeError', 'ReferenceError', 'SyntaxError']);
 const NETWORK_ERRORS = new Set(['ERR_FAILED', 'ERR_ABORTED', 'ERR_TIMED_OUT', 'ERR_CONNECTION_CLOSED', 'ERR_CONNECTION_RESET', 'ERR_CONNECTION_REFUSED', 'ERR_NAME_NOT_RESOLVED', 'ERR_NETWORK_CHANGED', 'ERR_INTERNET_DISCONNECTED', 'ERR_TOO_MANY_REDIRECTS', 'ERR_HTTP2_PROTOCOL_ERROR', 'ERR_BLOCKED_BY_CLIENT', 'ERR_BLOCKED_BY_RESPONSE', 'ERR_CERT_AUTHORITY_INVALID', 'ERR_CERT_DATE_INVALID']);
 export function registerGmailBrowser(userId: string, port: number, account: string) {
@@ -109,7 +110,7 @@ async function waitForSearchResults(page: Page): Promise<string[]> {
   // Capture usable IDs in the readiness check itself: checking the list and
   // reading it in separate calls can also race a results rerender.
   try {
-    const ready = await page.waitForFunction(selector => {
+    const ready = await page.waitForFunction(({selector,emptyText}) => {
       const main = document.querySelector('[role="main"]');
       if (!main) return false;
       const ids = [...new Set([...main.querySelectorAll(selector)].map(node =>
@@ -119,13 +120,13 @@ async function waitForSearchResults(page: Page): Promise<string[]> {
       // A rendered results grid distinguishes a completed empty search from
       // the temporary empty shell shown while Gmail is still fetching mail.
       return main.querySelector('[role="grid"]')
-        && /no conversations found|no results found|no conversations match|no messages matched your search/i.test((main as HTMLElement).innerText || '') ? [] : false;
-    }, THREAD_ROWS, { timeout: 15_000 });
+        && new RegExp(emptyText,'i').test((main as HTMLElement).innerText || '') ? [] : false;
+    }, {selector:THREAD_ROWS,emptyText:EMPTY_SEARCH_TEXT}, { timeout: 15_000 });
     try { return await ready.jsonValue() as string[]; }
     finally { await ready.dispose(); }
   } catch {
-    const empty = await page.locator('[role="main"]').evaluate(main =>
-      /no conversations found|no results found|no conversations match|no messages matched your search/i.test((main as HTMLElement).innerText || '')).catch(() => false);
+    const empty = await page.locator('[role="main"]').evaluate((main,emptyText) =>
+      new RegExp(emptyText,'i').test((main as HTMLElement).innerText || ''),EMPTY_SEARCH_TEXT).catch(() => false);
     if (empty) return [];
     throw new GmailServiceError('unavailable', 'Gmail opened, but the requested message list did not finish loading. Retry reading the mailbox; do not resend the verification email to repair this.');
   }

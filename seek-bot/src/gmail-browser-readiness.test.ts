@@ -48,7 +48,7 @@ test('an explicitly empty Gmail search stays empty after its render window', { t
   const context=await chromium.launchPersistentContext(dir,{headless:true,args:[`--remote-debugging-port=${port}`,'--remote-debugging-address=127.0.0.1'],...(process.env.CHROME_PATH?{executablePath:process.env.CHROME_PATH}:process.platform==='win32'?{channel:'chrome'}:{})});
   const stop=registerGmailBrowser('empty-search-fixture',port,'candidate@fixture.invalid');
   try {
-    await context.route('**/*',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><a aria-label="Google Account: candidate@fixture.invalid"></a><main role="main"><div role="grid"><p>No conversations found.</p></div></main>'}));
+    await context.route('**/*',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><a aria-label="Google Account: candidate@fixture.invalid"></a><main role="main"><div role="grid"><p>No exact matches</p></div></main>'}));
     assert.deepEqual(await searchBrowserGmail('empty-search-fixture','fictional absent verification'),[]);
   } finally { stop();await context.close();assert.ok(resolve(dir).startsWith(resolve(tmpdir())+sep));rmSync(dir,{recursive:true,force:true}); }
 });
