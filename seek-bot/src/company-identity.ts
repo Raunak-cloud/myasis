@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {parseHTML} from 'linkedom';
-import {matchingExcludedCompany, possibleExcludedCompanies} from './company-match.js';
+import {matchingExcludedCompany, namesCompany, possibleExcludedCompanies} from './company-match.js';
 
 export const COMPANY_IDENTITY_VERSION = 'employer-identity-v6';
 export interface CompanyRecord {abn:string; name:string; type:string; location:string; sourceUrl:string}
@@ -116,7 +116,7 @@ export class CompanyIdentityResolver {
       // the advertised party, either in the advert itself or in the registry.
       const posting = employerEvidence.slice(0,6000);
       const link = typeof raw.postingLinkQuote==='string'?raw.postingLinkQuote.trim():'';
-      const quotedLink = Boolean(target && link && posting.includes(link) && matchingExcludedCompany(link,[target.name]));
+      const quotedLink = Boolean(target && link && posting.includes(link) && namesCompany(link,target.name));
       const registryLink = target && cited.some(excluded => excluded.query===target.name
         && matchingExcludedCompany(excluded.name,[target.name])
         && cited.some(advertised => advertised.id!==excluded.id && advertised.query===company && advertised.abn===excluded.abn

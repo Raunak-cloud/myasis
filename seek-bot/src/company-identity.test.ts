@@ -148,7 +148,7 @@ test('registry identifiers inform the model without a separate code verdict',asy
 test('the advert itself can supply exclusion evidence while registry research is incomplete',async()=>{
  for(const decision of ['clear','excluded'] as const){
   for(const coverage of ['unavailable','business-only'] as const){
-   const r=new CompanyIdentityResolver(async prompt=>({decision,exclusionId:decision==='excluded'?'exclusion-0':'',reason:'Decision from the employer posting and available evidence.',postingLinkQuote:decision==='excluded'?'Westpac Group':'',evidenceIds:data(prompt).registryEvidence.map(e=>e.id)}),async name=>{
+   const r=new CompanyIdentityResolver(async prompt=>({decision,exclusionId:decision==='excluded'?'exclusion-0':'',reason:'Decision from the employer posting and available evidence.',postingLinkQuote:decision==='excluded'?'We are hiring for Westpac Group.':'',evidenceIds:data(prompt).registryEvidence.map(e=>e.id)}),async name=>{
     if(coverage==='unavailable')throw Error('Registry unavailable.');
     return [{...row(name),type:'Business Name'}];
    });

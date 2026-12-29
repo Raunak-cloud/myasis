@@ -4,14 +4,17 @@ const COMPANY_SUFFIXES = new Set([
 ]);
 
 /** Normalised words used for full-name equality and nonbinding research proposals. */
-function companyTokens(value: string): string[] {
-  const words = value
+function nameWords(value: string): string[] {
+  return value
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/&/g, ' and ')
     .match(/[a-z0-9]+/g) ?? [];
+}
 
+function companyTokens(value: string): string[] {
+  const words = nameWords(value);
   while (words.length && COMPANY_SUFFIXES.has(words[words.length - 1])) words.pop();
   return words;
 }
@@ -83,6 +86,11 @@ export function matchingExcludedCompany(company: string, exclusions: readonly st
   const advertised = companyTokens(company).join('');
   if (!advertised) return null;
   return exclusions.find(raw => companyTokens(raw).join('') === advertised) ?? null;
+}
+
+/** Validates the named party in a passage chosen by the identity reviewer. */
+export function namesCompany(passage: string, company: string): boolean {
+  return tokensAppearTogether(companyTokens(company), nameWords(passage));
 }
 
 /** Search proposals only. Every decision about these pairs belongs to the
