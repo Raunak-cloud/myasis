@@ -86,7 +86,7 @@ export function reviewContextFingerprint(profile: CandidateProfile): string {
     keywords: config.keywords,
     instructions: config.aiInstructions,
     ...(config.bonusEquivalentTitles ? { bonusEquivalentTitles: true } : {}),
-    ...(strictApplicationRules(config.aiInstructions) ? { strictStandingRulesVersion: 4 } : {}),
+    ...(strictApplicationRules(config.aiInstructions) ? { strictStandingRulesVersion: 5 } : {}),
     excludedCompanies: config.excludedCompanies,
     rules: config.rules,
     ...(config.excludedCompanies.length ? { companyIdentityVersion: COMPANY_IDENTITY_VERSION } : {}),
