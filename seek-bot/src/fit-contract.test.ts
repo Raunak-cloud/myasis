@@ -30,7 +30,7 @@ globalThis.fetch = async (url, init) => {
   assert.equal(JSON.parse(body.messages[0].content.slice('Return exactly one JSON object satisfying this JSON schema: '.length)).properties.checks, undefined, 'No preliminary instruction classifier.');
   assert.ok(body.messages.some((message: { content: string }) => /sole matching decision maker/.test(message.content)));
   for (const evidence of ['FULL CANDIDATE PROFILE', 'CV_TAIL_FIXTURE', 'SAVED_FACT_FIXTURE', config.aiInstructions, 'minimum match score', 'MATCHING-STAGE DUPLICATE DECISION']) assert.ok(prompt.includes(evidence), evidence);
-  assert.ok(prompt.includes('RELATED_DISCLOSED_PAY_FIXTURE'), 'a different board ID must not hide related disclosed pay from the matching agent');
+  assert.doesNotMatch(prompt, /RELATED_DISCLOSED_PAY_FIXTURE/, 'historical explanations cannot set the current vacancy salary');
   assert.match(prompt, /CURRENT OCCUPATION INTENT PROVENANCE/);
   assert.ok(JSON.parse(body.messages[0].content.slice('Return exactly one JSON object satisfying this JSON schema: '.length)).properties.roleFitCheck.required.includes('currentIntent'));
   assert.ok(JSON.parse(body.messages[0].content.slice('Return exactly one JSON object satisfying this JSON schema: '.length)).properties.roleFitCheck.required.includes('primaryOutputs'));
@@ -87,27 +87,34 @@ try {
     assert.equal(result.roleFitCheck?.primaryOutputs?.[1].relationship,'capability-only','Preserve diagnostics rather than rewriting them to manufacture agreement.');
   });
   mode='apply';
-  const completedCalls=calls;
-  config.aiInstructions='Changed standing instructions';config.rules.minSalary+=1;
+  config.aiInstructions='Do not apply for manager positions.';
   const cachedJobs=['apply','skip','uncertain'].map(id=>({...job,id}));
-  for(const listing of cachedJobs){
-    const reused=await assessFit({...listing,description:'An amended advert'}, {...profile,skills:['Changed skills']});
-    assert.equal(reused.decision,listing.id);assert.equal(reused.reviewReused,true);
-  }
+  const priorCalls=calls;
   const priorities=await rankJobsForReview(cachedJobs,profile);
-  assert.equal(priorities.get(reviewKey(cachedJobs[0]))?.priority,85,'the saved fit score is used as the ranking priority');
+  assert.equal(priorities.get(reviewKey(cachedJobs[0]))?.priority,85,'an unchanged approval retains its score');
   assert.equal(priorities.get(reviewKey(cachedJobs[1]))?.priority,0);
-  assert.equal(calls,completedCalls,'completed jobs require neither ranking nor matching calls after context changes');
-  const alreadyApplied=await assessFit({...job,id:'apply',alreadyApplied:true},profile);
-  assert.equal(alreadyApplied.duplicateReview?.decision,'duplicate','current application history still overrides an old matching approval');
-  assert.equal(calls,completedCalls);
+  assert.equal(calls,priorCalls,'unchanged vacancies reuse the completed reviews');
+  const changedListing=await assessFit({...cachedJobs[1],description:'An amended advert'},profile);
+  assert.equal(changedListing.decision,'apply');
+  assert.equal(calls,priorCalls+1,'changes in employer text require a fresh decision');
   const child=spawnSync(process.execPath,['--input-type=module','-e',`
     globalThis.fetch=async()=>{throw Error('No network call is permitted after restart');};
+    const {config}=await import(${JSON.stringify(new URL('./config.js',import.meta.url).href)});
+    config.aiInstructions='Do not apply for manager positions.';
+    config.resume.select='fixture-cv';
     const {assessFit}=await import(${JSON.stringify(new URL('./llm.js',import.meta.url).href)});
     const result=await assessFit(${JSON.stringify({...job,id:'apply'})},${JSON.stringify(profile)});
     if(!result.shouldApply||!result.reviewReused)process.exit(1);
-  `],{env:{...process.env,APPLICATION_AI_MODEL:'minimax',CELERIS_API_KEY:'',OPENROUTER_API_KEY:''},encoding:'utf8'});
+  `],{env:process.env,encoding:'utf8'});
   assert.equal(child.status,0,child.stderr);
+  config.aiInstructions='Changed standing instructions';
+  mode='skip';
+  const changedPreferences=await assessFit(cachedJobs[0],profile);
+  assert.equal(changedPreferences.decision,'skip');
+  assert.equal(calls,priorCalls+2,'changes in candidate preferences require a fresh decision');
+  const alreadyApplied=await assessFit({...cachedJobs[0],alreadyApplied:true},profile);
+  assert.equal(alreadyApplied.duplicateReview?.decision,'duplicate','application history still takes precedence');
+  assert.equal(calls,priorCalls+2);
   const metrics = readFileSync(join(directory, 'pipeline-metrics.jsonl'), 'utf8');
   assert.doesNotMatch(metrics, /SAVED_FACT_FIXTURE|Retail service/);
   console.log('PASS: one selected-provider decision, complete evidence/preferences, preserved diagnostic paraphrases, grounded intent provenance, cache reuse and bounded format repair. All provider calls mocked.');
