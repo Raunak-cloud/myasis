@@ -676,7 +676,7 @@ Search keywords: ${JSON.stringify(config.keywords)}
 Target role: ${JSON.stringify(config.targetRole)}
 Standing instructions:
 ${JSON.stringify(config.aiInstructions.trim())}
-${strict ? 'You assess the proposed match using the candidate’s current rules and supporting evidence.' : 'You are the sole matching decision maker.'}
+${strict ? 'You assess the proposed match using the candidateï¿½s current rules and supporting evidence.' : 'You are the sole matching decision maker.'}
 Evaluate these instructions, qualifications, work arrangements, primary duties and candidate
 evidence together. ${bonusTitleFlexibility()} Resolve conflicts in your analysis before returning your decision.
 Select required provenance passage IDs
@@ -689,6 +689,7 @@ Never revive those quotations as global restrictions, instruction conflicts, ski
 reasons to lower matchScore. A No answer about a specific old posting applies to that posting.
 ${config.aiInstructions.trim() ? 'Enforce the current requested work and standing instructions above; do not substitute a historical career.' : 'No standing instructions exist. Do not claim the candidate excludes any category of role based on historical quoted instructions.'}
 Evaluate suitability from the actual job requirements, candidate facts and current preferences.
+For an exclusion, apply the wording of the entire rule. An exclusion of a specific seniority level does not include all related levels. An excluded department or activity may be mentioned by a different function as a stakeholder, supporting task or use case. Judge the actual primary responsibility and honor every relevant exception.
 ${strict ? 'Use the full advertised title and employer description to decide which requested role, if any, the employer is hiring for. Formatting, team or domain qualifiers, and contract notes can describe the same listed role. Judge their meaning in context. Shared words or general seniority cannot turn a different role into a listed one. Apply the named exclusions to the full title and main duties, enforce the experience minimum for any listed exception, unless bonus title flexibility applies, and check that the required skills are core duties and that the ad establishes an allowed location and work arrangement. Explain which title in the current instructions matches the listing, or why none does. When unsure, skip.' : ''}
 Return only the requested JSON.`;
   const employerQuery = job.title + ' requirements essential qualification experience hours salary ' + profile.skills.join(' ');

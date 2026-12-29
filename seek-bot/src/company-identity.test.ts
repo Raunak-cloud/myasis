@@ -19,15 +19,15 @@ test('Westpac/WesTrac research is evidence-grounded, single flight and owner/mod
 });
 test('a typo only excludes after AI selects shared-ABN evidence',async()=>{
  let calls=0;
- const r=new CompanyIdentityResolver(async prompt=>{calls++;const d=data(prompt);return {decision:'excluded',exclusionId:'exclusion-0',reason:'The full name and typo resolve to the same legal entity.',evidenceIds:d.registryEvidence.map(e=>e.id)};},async()=>[row('Commonwealth Bank of Australia','48123123124')]);
+ const r=new CompanyIdentityResolver(async prompt=>{calls++;const d=data(prompt);return {decision:'excluded',exclusionId:'exclusion-0',reason:'The full name and typo resolve to the same legal entity.',evidenceIds:d.registryEvidence.map(e=>e.id)};},async name=>[row(name,'48123123124')]);
  const result=await r.resolve({...input,company:'Commonwealth Bank of Australia',exclusions:['Commonweath Bank']});
- assert.equal(result.decision,'excluded');assert.equal(result.method,'ai');assert.equal(calls,2);
+ assert.equal(result.decision,'excluded');assert.equal(result.method,'ai');assert.equal(calls,1);
 });
 test('clear decisions bind exclusion references from cited sources without unnecessary model bookkeeping',async()=>{
  const r=new CompanyIdentityResolver(async prompt=>{const d=data(prompt);return {decision:'clear',exclusionId:'',reason:'Distinct registered employers.',evidenceIds:d.registryEvidence.map(e=>e.id)};},async name=>[row(name,name.startsWith('WesTrac')?'63009342572':'33007457141')]);
  assert.equal((await r.resolve(input)).decision,'clear');
 });
-test('AI can identify a nonlexical alias without a fixed registry-proof requirement',async()=>{
+test('AI can identify a nonlexical alias from a shared registered identifier',async()=>{
  let calls=0;
  const r=new CompanyIdentityResolver(async prompt=>{calls++;const d=data(prompt);return {decision:'excluded',exclusionId:'exclusion-0',reason:'Verified business name and entity name share an ABN.',evidenceIds:d.registryEvidence.map(e=>e.id)};},async name=>[row(name)]);
  assert.equal((await r.resolve({...input,company:'Distinct Current Brand',exclusions:['Historic Identity']})).decision,'excluded');assert.equal(calls,2);
@@ -126,6 +126,14 @@ test('a fuzzy registry hit cannot end the review before the advert identity is r
  assert.equal(calls,2);
 });
 
+test('a repeated unsupported exclusion stays uncertain',async()=>{
+ const r=new CompanyIdentityResolver(async prompt=>({decision:'excluded',exclusionId:'exclusion-0',
+  reason:'Similar names in the same industry.',postingLinkQuote:'Excluded Corporation',
+  evidenceIds:data(prompt).registryEvidence.map(e=>e.id)}),async()=>[row('Excluded Corporation')]);
+ const result=await r.resolve({...input,company:'Distinct Company',exclusions:['Excluded Corporation'],
+  employerEvidence:'Distinct International is hiring for an undisclosed client.'});
+ assert.equal(result.decision,'uncertain');
+});
 test('registry identifiers inform the model without a separate code verdict',async()=>{
  let calls=0;
  const r=new CompanyIdentityResolver(async prompt=>{
@@ -137,14 +145,14 @@ test('registry identifiers inform the model without a separate code verdict',asy
  assert.equal((await r.resolve({...input,company:'Different Brand',exclusions:sevenExclusions})).decision,'clear');
 });
 
-test('registry outages and missing legal-name rows do not veto the model decision',async()=>{
+test('the advert itself can supply exclusion evidence while registry research is incomplete',async()=>{
  for(const decision of ['clear','excluded'] as const){
   for(const coverage of ['unavailable','business-only'] as const){
-   const r=new CompanyIdentityResolver(async prompt=>({decision,exclusionId:decision==='excluded'?'exclusion-0':'',reason:'Decision from the employer posting and available evidence.',evidenceIds:data(prompt).registryEvidence.map(e=>e.id)}),async name=>{
+   const r=new CompanyIdentityResolver(async prompt=>({decision,exclusionId:decision==='excluded'?'exclusion-0':'',reason:'Decision from the employer posting and available evidence.',postingLinkQuote:decision==='excluded'?'Westpac Group':'',evidenceIds:data(prompt).registryEvidence.map(e=>e.id)}),async name=>{
     if(coverage==='unavailable')throw Error('Registry unavailable.');
     return [{...row(name),type:'Business Name'}];
    });
-   const result=await r.resolve(input);
+   const result=await r.resolve({...input,employerEvidence:decision==='excluded'?'We are hiring for Westpac Group.':'This employer is WesTrac.'});
    assert.equal(result.decision,decision,`${decision}: ${coverage}`);
    assert.equal(result.matchedExclusion,decision==='excluded'?'Westpac Group':'');
   }
